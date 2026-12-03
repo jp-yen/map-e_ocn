@@ -1,0 +1,48 @@
+
+PPPoE-Client(config)# show config
+
+hostname PPPoE-Client
+timezone +09 00
+terminal default-length 0
+terminal default-width 512
+!
+logging buffered 8388608
+logging subsystem all warn
+logging timestamp datetime
+!
+! LAN 側インターフェースと DHCP サーバーの設定
+!
+ip dhcp enable
+!
+ip dhcp profile net_192_168_10
+  assignable-range 192.168.10.100 192.168.10.110
+  default-gateway 192.168.10.254
+  dns-server 1.0.0.1
+!
+interface GigaEthernet1.0
+  ip address 192.168.10.254/24
+  ip dhcp binding net_192_168_10
+  no shutdown
+!
+! PPPoE クライアントとルーティングの設定
+!
+ppp profile ppp_prof_01
+  authentication myname user01@isp01.example
+  authentication password user01@isp01.example pass01
+!
+interface GigaEthernet0.0
+  no ip address
+  no shutdown
+!
+interface GigaEthernet0.1
+  encapsulation pppoe
+  auto-connect
+  ppp binding ppp_prof_01
+  ip address ipcp
+  ip mtu 1454
+  ip tcp adjust-mss auto
+  no shutdown
+!
+ip route default GigaEthernet0.1
+!
+PPPoE-Client(config)#

@@ -11,31 +11,6 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&display=swap"
     rel="stylesheet">
   <link rel="stylesheet" href="/css/main.css">
-  <style>
-    .cs-clickable-dot {
-      cursor: pointer;
-    }
-
-    .cs-clickable-dot .status-dot {
-      cursor: pointer;
-      transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
-    }
-
-    .cs-clickable-dot:hover .status-dot {
-      transform: scale(1.45);
-      box-shadow: 0 0 10px rgba(16, 185, 129, 0.85);
-    }
-
-    .cs-clickable-name {
-      cursor: pointer;
-      transition: color 0.15s ease;
-    }
-
-    .cs-clickable-name:hover {
-      color: var(--accent-cyan, #06b6d4) !important;
-      text-decoration: underline;
-    }
-  </style>
 </head>
 
 <body>
@@ -241,7 +216,7 @@
               style="color:var(--accent-cyan); font-size:12.5px;" id="brIpv4Display">-</strong></span>
         </div>
         <div id="mapeVlanInfoItems" style="display:flex; flex-wrap:wrap; gap:12px; width:100%;">
-          <!-- Filled dynamically: SLAAC 動的, DHCP-PD 動的, SLAAC 固定, DHCP-PD 固定 -->
+          <!-- Filled dynamically: SLAAC 動的, DHCP-PD 動的, SLAAC 固定, DHCP-PD 固定, HGW 動的, HGW 固定 -->
         </div>
       </div>
       <div class="table-container">
@@ -517,9 +492,10 @@ diagnose test application vned 99</pre>
 
   <script src="/js/bearded-themes.js?v=20261004_banana"></script>
   <script src="/js/theme-manager.js?v=20261004_banana"></script>
-  <!-- モジュール分割: tables.js → modals.js → main.js の順で読み込む -->
+  <!-- モジュール分割: tables.js → modals.js → modal-tools.js → main.js の順で読み込む -->
   <script src="/js/tables.js"></script>
   <script src="/js/modals.js"></script>
+  <script src="/js/modal-tools.js"></script>
   <script src="/js/main.js"></script>
 </body>
 

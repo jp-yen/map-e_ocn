@@ -5,18 +5,26 @@ Web Dashboard for MAP-E & PPPoE ISP Emulation Environment
 Entry point - imports modules and starts the HTTP server.
 
 Modules:
-  constants.py   : グローバル定数・環境変数
-  config.py      : AppConfig / ConfigManager (Section 1)
-  utils.py       : ユーティリティ / ネットワーク (Section 2)
-  collectors.py  : PPPoECollector / MAPECollector (Section 3)
-  handlers.py    : DashboardHandler (Section 4)
+  constants.py         : グローバル定数・環境変数
+  config_parsers.py    : 設定ファイル解析ヘルパー
+  config_validators.py : 設定バリデーションヘルパー
+  config_generators.py : 設定ファイル文字列生成ヘルパー
+  config_app.py        : AppConfig (動的環境パラメータ提供)
+  host_syncer.py       : ホスト側ネットワーク・VRF・設定同期
+  config_manager.py    : ConfigManager (ステージング・反映統括)
+  config.py            : 下位互換ファサード
+  utils.py             : システム / ネットワークユーティリティ
+  log_utils.py         : ログ解析・取得ユーティリティ
+  ping_worker.py       : バックグラウンド死活監視ワーカー
+  collectors.py        : PPPoECollector / MAPECollector
+  handlers.py          : DashboardHandler (全 API エンドポイント)
 """
 
 from http.server import ThreadingHTTPServer
 
 from constants import PORT
 from handlers import DashboardHandler
-from collectors import start_background_ping_worker
+from ping_worker import start_background_ping_worker
 
 
 def main():

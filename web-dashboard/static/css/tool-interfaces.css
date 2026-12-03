@@ -1,0 +1,129 @@
+body {
+  background: var(--bg-main, #0b0f19);
+  color: var(--text-main, #e2e8f0);
+  font-family: 'Inter', sans-serif;
+  margin: 0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  box-sizing: border-box;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.title {
+  font-family: 'Outfit', sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-strong, #fff);
+}
+
+.btn-refresh {
+  background: var(--bg-overlay, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.15));
+  color: var(--text-strong, #fff);
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.btn-refresh:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.grid {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 16px;
+  align-content: start;
+}
+
+.if-card {
+  background: var(--bg-panel, #111827);
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.if-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border-faint, rgba(255, 255, 255, 0.06));
+  padding-bottom: 10px;
+}
+
+.if-name {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 15px;
+  font-weight: 600;
+  color: #38bdf8;
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.badge-up {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+}
+
+.badge-down {
+  background: rgba(244, 63, 94, 0.15);
+  color: #f43f5e;
+}
+
+.if-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.detail-label {
+  color: var(--text-muted, #94a3b8);
+}
+
+.detail-val {
+  color: var(--text-soft, #f1f5f9);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  text-align: right;
+  word-break: break-all;
+}
+
+.ip-tag {
+  background: var(--badge-accent-bg, rgba(99, 102, 241, 0.1));
+  color: var(--badge-accent-text, #818cf8);
+  padding: 1px 6px;
+  border-radius: 4px;
+  display: block;
+  width: 100%;
+  margin-top: 2px;
+  word-break: break-all;
+}

@@ -32,165 +32,149 @@ BR_IPV6 = "${BR_IPV6}"
 BR_IPV4_POOL = "${BR_IPV4_POOL}"
 BR_IPV4_MASK = "${BR_IPV4_MASK}"
 
+
 class HTTPServerV6(HTTPServer):
     address_family = socket.AF_INET6
+
 
 class MAPEProvisioningHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         # 標準のBaseHTTPRequestHandlerによるstderrアクセスログ出力を抑制（重複ログ防止）
         pass
 
-    def do_GET(self):
-        # 1. 接続元の生IPとスコープID情報を安全にデコードして取得
+    def _extract_client_address(self):
+        """接続元の IPv6 アドレス、スコープID (%dev)、および結合表記を返す"""
         client_host = self.client_address[0]
-        client_ip = client_host.split('%')[0]  # 🌟 接続元からスコープを除去した純粋なIPをここで定義（エラー防止） 
+        client_ip = client_host.split('%')[0]
         client_scope = ""
 
         # IPv6接続の場合、self.client_address は (host, port, flowinfo, scope_id) の4タプル
         if len(self.client_address) > 3 and self.client_address[3]:
             scope_id = self.client_address[3]
             try:
-                # スコープID（数値）をLinuxのインターフェース名（例: ens19.901）に変換
                 if_name = socket.if_indextoname(scope_id)
                 client_scope = f"%{if_name}"
             except Exception:
-                # 変換に失敗した場合は数値のままフォールバック
                 client_scope = f"%{scope_id}"
 
-        # 二重付与を防ぎつつ、スコープID付きのIPを構築
-        if "%" in client_host:
-            client_ip_with_scope = client_host
-        else:
-            client_ip_with_scope = f"{client_ip}{client_scope}"
+        client_ip_with_scope = client_host if "%" in client_host else f"{client_ip}{client_scope}"
+        return client_ip, client_scope, client_ip_with_scope
 
+    def _send_bytes(self, status, content_type, body_bytes, extra_headers=None):
+        """HTTP レスポンスを送信する共通ヘルパー"""
+        self.send_response(status)
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body_bytes)))
+        self.end_headers()
+        self.wfile.write(body_bytes)
+
+    def _handle_ddns_update(self, parsed_url, query_params, client_ip, client_ip_with_scope, host_header):
+        """FortiGate (FortiOS) 等の DDNS 更新リクエスト (/nic/update) を処理する"""
+        req_hostname = query_params.get('hostname', [''])[0]
+        req_myip = query_params.get('myip', [''])[0]
+        effective_ip = req_myip if req_myip else client_ip.split('%')[0]
+        syslog.syslog(
+            syslog.LOG_INFO,
+            f"DDNS update request: host={host_header} path={parsed_url.path} "
+            f"hostname={req_hostname} myip={req_myip} effective_ip={effective_ip} from {client_ip_with_scope}",
+        )
+
+        if not req_hostname:
+            req_hostname = mape_calc.get_ddns_hostname_for_ip(
+                client_ip,
+                target_v4=effective_ip if '.' in effective_ip else None,
+            )
+
+        _updated, is_new = mape_calc.update_ddns_record(req_hostname, effective_ip)
+        status_prefix = "good" if is_new else "nochg"
+        body = f"{status_prefix} {effective_ip}\n".encode("utf-8")
+        self._send_bytes(
+            200,
+            "text/html; charset=UTF-8",
+            body,
+            extra_headers={"Server": "Apache", "Connection": "close"},
+        )
+
+    def _build_basic_map_rule(self, clean_ip, dev_name, target_ipv4, v4_prefixlen, segment, target_psid, mac_val):
+        """接続方式に応じた basicMapRules 要素を構築する"""
+        is_dyn = segment in ('slaac_dyn', 'pd_dyn', 'hgw_dyn')
+        ea_len = 18 if is_dyn else 0
+        psid_offset = 6 if is_dyn else 0
+        psid_val = target_psid if is_dyn else 0
+
+        hostname = mape_calc.get_ddns_hostname_for_ip(clean_ip, target_v4=target_ipv4, dev=dev_name)
+        vlan_id = mape_calc.extract_vlan_id(clean_ip, dev=dev_name, mac=mac_val) or 1
+
+        if segment in ('pd_fix', 'slaac_fix', 'hgw_fix'):
+            rule_v6_len = "56"
+            p_net = ipaddress.IPv6Network(f"{clean_ip}/56", strict=False)
+            rule_v6_prefix = str(p_net.network_address)
+            bmr_v4_prefix = str(target_ipv4)
+            bmr_v4_len = str(v4_prefixlen)
+        else:
+            rule_v6_len = "38"
+            if segment == 'pd_dyn':
+                base_v6 = "${BASE_SUBNET}:${PD_POOL}::"
+            elif segment == 'hgw_dyn':
+                base_v6 = "${BASE_SUBNET}:${HGW_BR_BASE}::"
+            else:
+                base_v6 = "${BASE_SUBNET}:${SLAAC_BR_BASE}::"
+
+            r6_net = ipaddress.IPv6Network(f"{base_v6}/38", strict=False)
+            rule_v6_prefix = str(r6_net.network_address)
+            bmr_v4_prefix = str(mape_calc.calc_bmr_rule_v4_net(vlan_id).network_address)
+            bmr_v4_len = "20"
+
+        rule = {
+            "ipv6Prefix": rule_v6_prefix,
+            "ipv6PrefixLength": str(rule_v6_len),
+            "ipv4Prefix": str(bmr_v4_prefix),
+            "ipv4PrefixLength": str(bmr_v4_len),
+            "brIpv6Address": BR_IPV6,
+            "eaBitLength": str(ea_len),
+            "psIdOffset": str(psid_offset),
+            "hostName": hostname,
+        }
+        if ea_len > 0:
+            rule["psId"] = str(psid_val)
+        return rule
+
+    def do_GET(self):
+        client_ip, client_scope, client_ip_with_scope = self._extract_client_address()
         parsed_url = urlparse(self.path)
         query_params = parse_qs(parsed_url.query)
 
         # FortiGate (FortiOS) 等の DDNS 更新リクエスト (/nic/update または ipoe-static.ocn.ad.jp 宛) への対応
-        # 商用実機仕様: Server: Apache, Content-Type: text/html; charset=UTF-8, "nochg <IPv6アドレス>\n"
         host_header = (self.headers.get('Host') or '').lower()
         if parsed_url.path.startswith('/nic/update') or 'ipoe-static' in host_header:
-            req_hostname = query_params.get('hostname', [''])[0]
-            req_myip = query_params.get('myip', [''])[0]
-            effective_ip = req_myip if req_myip else client_ip.split('%')[0]
-            syslog.syslog(syslog.LOG_INFO, f"DDNS update request: host={host_header} path={parsed_url.path} hostname={req_hostname} myip={req_myip} effective_ip={effective_ip} from {client_ip_with_scope}")
-
-            # ホスト名が指定されていない場合は、クライアントIPから逆引き決定
-            if not req_hostname:
-                req_hostname = mape_calc.get_ddns_hostname_for_ip(client_ip, target_v4=effective_ip if '.' in effective_ip else None)
-
-            # BIND9 (DNS) へ nsupdate による再登録（レコード更新・TTLリフレッシュ）を実行
-            updated, is_new = mape_calc.update_ddns_record(req_hostname, effective_ip)
-
-            self.send_response(200)
-            self.send_header("Server", "Apache")
-            self.send_header("Content-Type", "text/html; charset=UTF-8")
-            self.send_header("Connection", "close")
-            status_prefix = "good" if is_new else "nochg"
-            resp_text = f"{status_prefix} {effective_ip}\n"
-            body = resp_text.encode("utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self._handle_ddns_update(parsed_url, query_params, client_ip, client_ip_with_scope, host_header)
             return
 
         req_prefix = query_params.get('ipv6Prefix', [None])[0]
-        req_prefix_len = query_params.get('ipv6PrefixLength', [None])[0]
-
-        # SLAAC接続とDHCPv6-PD接続のIP自動判別
-        # 固定IP・動的IPともに回線(VLAN)およびプレフィックスから決定論的に算出されるため、
-        # クライアントのInterface IDがEUI-64かランダム(プライバシー拡張)かに依存しない。
-        if req_prefix and req_prefix != '::':
-            remote_ipv6 = req_prefix
-        else:
-            remote_ipv6 = client_ip 
-
+        remote_ipv6 = req_prefix if (req_prefix and req_prefix != '::') else client_ip
         clean_ip = remote_ipv6.split('%')[0]
+        dev_name = client_scope.lstrip('%') if client_scope else None
 
         try:
-            client_info = f"{client_ip_with_scope}" if client_ip_with_scope == clean_ip else f"{client_ip_with_scope} (target: {clean_ip})"
+            client_info = client_ip_with_scope if client_ip_with_scope == clean_ip else f"{client_ip_with_scope} (target: {clean_ip})"
             syslog.syslog(syslog.LOG_INFO, f"Request received - Client: {client_info} URL: {self.path}")
 
-            # 戻り値から接続方式（segment）および target_psid も受け取る
-            res = mape_calc.calc_map_e_params(clean_ip, dev=client_scope.lstrip('%') if client_scope else None) 
+            res = mape_calc.calc_map_e_params(clean_ip, dev=dev_name)
             target_ipv4, ce_ipv6, segment, target_psid = res[:4]
             v4_prefixlen = getattr(res, 'v4_prefixlen', 32)
-
-            # 割り当て確定: target_ipv4/v4_prefixlen 宛のトラフィックがmap-eトンネル経由で
-            # CE(ce_ipv6)へ届くようルートを設定する(トンネルデバイスの用意も
-            # 含めてmape_calc側で一括して行う)。ルート設定に失敗しても
             mac_val = getattr(res, 'mac', None)
+
             mape_calc.setup_tunnel_route(target_ipv4, ce_ipv6, BR_IPV6, prefixlen=v4_prefixlen, mac=mac_val, psid=target_psid)
 
-            # 2. 接続方式と eaBitLength, psIdOffset の対応
-            # 動的(①②⑤)は 商用OCNの1,008ポート仕様（16ポート×63ブロック）に合わせ
-            # Kea Option 94 と完全に統一: EA-bits 長 18bit / psIdOffset=6, Rule IPv4 /20, Rule IPv6 /38
-            # 固定(③④⑥)は 1台1IP占有のため ea-len=0 / offset-len=0 とする
-            is_dyn = segment in ('slaac_dyn', 'pd_dyn', 'hgw_dyn')
-            ea_len = 18 if is_dyn else 0
-            psid_offset = 6 if is_dyn else 0
-            psid_val = target_psid if is_dyn else 0 
-
-            # 3. ルール作成 (商用 OCN / FortiOS 実機仕様準拠)
-            # FortiGate (FortiOS) は hostName フィールドを要求するため付与
-            # ddns.conf に該当する FQDN があれば優先し、未設定の場合は従来の ce-{target_ipv4}.map.ocn.ad.jp を使用
-            dev_name = client_scope.lstrip('%') if client_scope else None
-            hostname = mape_calc.get_ddns_hostname_for_ip(clean_ip, target_v4=target_ipv4, dev=dev_name)
-            vlan_id = mape_calc.extract_vlan_id(clean_ip, dev=dev_name, mac=mac_val) or 1
-
-            # 商用 OCN 実機仕様準拠:
-            # - 動的(①②⑤)は Kea Option 94 と完全に統一された Rule IPv6 /38, Rule IPv4 /20, EA-bits 18bit
-            # - 固定(③④⑥)は 1台1IP/サブネット専有のため、クライアント回線の上位56bit (/56) を通知
-            if segment in ('pd_fix', 'slaac_fix', 'hgw_fix'):
-                rule_v6_len = "56"
-                p_net = ipaddress.IPv6Network(f"{clean_ip}/56", strict=False)
-                rule_v6_prefix = str(p_net.network_address)
-                bmr_v4_prefix = str(target_ipv4)
-                bmr_v4_len = str(v4_prefixlen)
-            else:
-                rule_v6_len = "38"
-                if segment == 'pd_dyn':
-                    base_v6 = "${BASE_SUBNET}:${PD_POOL}::"
-                elif segment == 'hgw_dyn':
-                    base_v6 = "${BASE_SUBNET}:${HGW_BR_BASE}::"
-                else:
-                    base_v6 = "${BASE_SUBNET}:${SLAAC_BR_BASE}::"
-
-                r6_net = ipaddress.IPv6Network(f"{base_v6}/38", strict=False)
-                rule_v6_prefix = str(r6_net.network_address)
-
-                # 全体プール (/16) から各セグメント/VLAN 向けに /20 (4,096 IP空間) を切り出す (Kea と同一)
-                pool_raw = getattr(mape_calc, 'BR_IPV4_POOL', BR_IPV4_POOL)
-                pool_net = ipaddress.IPv4Network(pool_raw if '/' in pool_raw else f"{pool_raw}/16", strict=False)
-                pool_octs = pool_net.network_address.exploded.split('.')
-                v4_sub_idx = (int(vlan_id) - 1) % 16
-                octet2 = (v4_sub_idx * 16) & 0xf0
-                bmr_v4_prefix = f"{pool_octs[0]}.{pool_octs[1]}.{octet2}.0"
-                bmr_v4_len = "20"
-
-            rule = {
-                "ipv6Prefix": rule_v6_prefix,
-                "ipv6PrefixLength": str(rule_v6_len),
-                "ipv4Prefix": str(bmr_v4_prefix),
-                "ipv4PrefixLength": str(bmr_v4_len),
-                "brIpv6Address": BR_IPV6,
-                "eaBitLength": str(ea_len),
-                "psIdOffset": str(psid_offset),
-                "hostName": hostname
-            }
-            if ea_len > 0:
-                rule["psId"] = str(psid_val)
-
-            response_data = {
-                "basicMapRules": [rule]
-            } 
+            rule = self._build_basic_map_rule(clean_ip, dev_name, target_ipv4, v4_prefixlen, segment, target_psid, mac_val)
+            response_data = {"basicMapRules": [rule]}
 
         except PermissionError as e:
             syslog.syslog(syslog.LOG_WARNING, f"Access Denied: {e}")
-            self.send_response(403)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(f"403 Forbidden: {e}\n".encode("utf-8"))
+            self._send_bytes(403, "text/plain; charset=utf-8", f"403 Forbidden: {e}\n".encode("utf-8"))
             return
         except Exception as e:
             import traceback
@@ -200,16 +184,10 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-
         response_json = json.dumps(response_data)
-        body = response_json.encode("utf-8") 
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-
+        self._send_bytes(200, "application/json; charset=utf-8", response_json.encode("utf-8"))
         syslog.syslog(syslog.LOG_DEBUG, f"DEBUG: Payload to Router: {response_json}")
-        self.wfile.write(body)
+
 
 def run(server_class=HTTPServerV6, handler_class=MAPEProvisioningHandler, port=443):
     server_address = ('::', port)
@@ -218,12 +196,12 @@ def run(server_class=HTTPServerV6, handler_class=MAPEProvisioningHandler, port=4
     try:
         context.load_cert_chain(certfile='/usr/local/bin/server.crt', keyfile='/usr/local/bin/server.key')
         httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
-        syslog.syslog(syslog.LOG_INFO, f"Starting MAP-E Provisioning Server (Flat Mode) on port {port}...") 
+        syslog.syslog(syslog.LOG_INFO, f"Starting MAP-E Provisioning Server (Flat Mode) on port {port}...")
     except Exception as e:
         syslog.syslog(syslog.LOG_ERR, f"SSL/TLS Initialization failed: {e}")
         sys.exit(1)
     httpd.serve_forever()
 
+
 if __name__ == "__main__":
     run()
-

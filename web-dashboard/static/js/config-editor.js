@@ -1,21 +1,17 @@
 // =============================================================================
-// config-editor.js — 設定エディター全機能
-//   Config Modal 開閉 / タブ切り替え
-//   フォームバインド / ステージング
-//   PPPoE サービス・ユーザーテーブル操作
-//   固定IP テーブル操作
-//   バリデーション / Apply / Reset / Discard
-//   コンテナ再起動
-//   依存: showToast(), loadData() (main.js)
+// config-editor.js — 設定エディター共通制御
+//   Config Modal 開閉 / タブ切り替え / アコーディオン
+//   フォームバインド / ステージング / ソート共通
+//   バリデーション / Apply / Reset / Discard / コンテナ再起動
+//   PPPoE / IPoE 個別機能は config-pppoe.js / config-ipoe.js に分離
+//   依存: loadData() (main.js)
 // =============================================================================
-// ==========================================
-// Config Editor Logic
-// ==========================================
 let currentConfigLive = null;
 let currentConfigStaging = null;
 let isConfigDirty = false;
 let configDebounceTimer = null;
 let activeConfigPanel = 1;
+let lastApplySuccess = false;
 
 function closeConfigModal() {
   window.close();
@@ -193,26 +189,30 @@ function getConfiguredStaticIPVlans() {
   const ll = currentConfigStaging?.low_layer || {};
   const vlanMap = new Map();
 
-  const parseAndAdd = (key, label) => {
-    const val = (ll[key] || '').trim();
+  const parseAndAdd = (key, label, isDynamic) => {
+    const el = document.getElementById(`cfg_${key}`);
+    const val = (el ? el.value : (ll[key] || '')).trim();
     if (val) {
       val.split(/[\s,]+/).forEach(v => {
         const cleanV = v.trim();
         if (cleanV && /^\d+$/.test(cleanV)) {
           if (!vlanMap.has(cleanV)) {
-            vlanMap.set(cleanV, label);
+            vlanMap.set(cleanV, { type: label, isDynamic });
           }
         }
       });
     }
   };
 
-  parseAndAdd('SLAAC_FIX_VLANS', 'SLAAC固定');
-  parseAndAdd('PD_FIX_VLANS', 'DHCP-PD固定');
-  parseAndAdd('HGW_FIX_VLANS', 'HGW固定');
+  parseAndAdd('SLAAC_DYN_VLANS', 'SLAAC動的', true);
+  parseAndAdd('PD_DYN_VLANS', 'DHCP-PD動的', true);
+  parseAndAdd('SLAAC_FIX_VLANS', 'SLAAC固定', false);
+  parseAndAdd('PD_FIX_VLANS', 'DHCP-PD固定', false);
+  parseAndAdd('HGW_VLANS', 'HGW動的', true);
+  parseAndAdd('HGW_FIX_VLANS', 'HGW固定', false);
 
   return Array.from(vlanMap.entries())
-    .map(([vlan, type]) => ({ vlan, type, num: parseInt(vlan, 10) }))
+    .map(([vlan, info]) => ({ vlan, type: info.type, isDynamic: info.isDynamic, num: parseInt(vlan, 10) }))
     .sort((a, b) => a.num - b.num);
 }
 
@@ -240,6 +240,10 @@ function bindConfigToForm(cfg) {
 
   // 2. PPPoE
   renderPPPoEConfigTab();
+  if (typeof pppoeEditMode !== 'undefined' && pppoeEditMode === 'csv') {
+    const pppoeCsvEl = document.getElementById('cfg_pppoe_users_csv_textarea');
+    if (pppoeCsvEl) pppoeCsvEl.value = formatPPPoEUsersToCSV(getPPPoECommonUsers());
+  }
 
   // 3. IPoE Common
   const ipoe = cfg.ipoe_common || {};
@@ -258,6 +262,10 @@ function bindConfigToForm(cfg) {
   });
   const staticList = ipoe.static_ips || [];
   renderStaticIPTable('ipoe', staticList);
+  if (typeof ipoeEditMode !== 'undefined' && ipoeEditMode === 'csv') {
+    const ipoeCsvEl = document.getElementById('cfg_ipoe_static_csv_textarea');
+    if (ipoeCsvEl) ipoeCsvEl.value = formatIPoEStaticToCSV(staticList);
+  }
 
   // 4. SLAAC
   const slaac = cfg.slaac || {};
@@ -299,10 +307,8 @@ function renderIPoEVlanBanner(cfg) {
     { label: 'DHCP-PD 動的', l1: 'DHCP-PD', l2: '動的', key: 'PD_DYN_VLANS' },
     { label: 'SLAAC 固定', l1: 'SLAAC', l2: '固定', key: 'SLAAC_FIX_VLANS' },
     { label: 'DHCP-PD 固定', l1: 'DHCP-PD', l2: '固定', key: 'PD_FIX_VLANS' },
-    { label: 'HGW・SLAAC 動的', l1: 'HGW・SLAAC', l2: '動的', key: 'HGW_VLANS' },
-    { label: 'HGW・DHCP-PD 動的', l1: 'HGW・DHCP-PD', l2: '動的', key: 'HGW_VLANS' },
-    { label: 'HGW・SLAAC 固定', l1: 'HGW・SLAAC', l2: '固定', key: 'HGW_FIX_VLANS' },
-    { label: 'HGW・DHCP-PD 固定', l1: 'HGW・DHCP-PD', l2: '固定', key: 'HGW_FIX_VLANS' }
+    { label: 'HGW 動的', l1: 'HGW', l2: '動的', key: 'HGW_VLANS' },
+    { label: 'HGW 固定', l1: 'HGW', l2: '固定', key: 'HGW_FIX_VLANS' }
   ];
   container.innerHTML = modeConfigs.map(m => {
     const rawVal = (ll[m.key] || '').trim();
@@ -366,10 +372,38 @@ function sortConfigTable(tableKey, col) {
   }
   updateConfigSortIndicators();
 
-  if (tableKey === 'pppoeSrv' || tableKey === 'pppoeUsr') {
+  if (tableKey === 'pppoeSrv') {
     renderPPPoEConfigTab();
+  } else if (tableKey === 'pppoeUsr') {
+    const list = getPPPoECommonUsers();
+    if (list.length > 1) {
+      const sortedPairs = sortStagedList(list, st);
+      const changed = sortedPairs.some((p, i) => p.idx !== i);
+      if (changed) {
+        currentConfigStaging.pppoe.users = sortedPairs.map(p => p.item);
+        renderPPPoEUsersTable();
+        onConfigInputChanged();
+      } else {
+        renderPPPoEUsersTable();
+      }
+    } else {
+      renderPPPoEUsersTable();
+    }
   } else if (tableKey === 'ipoeStatic') {
-    renderStaticIPTable('ipoe', currentConfigStaging?.ipoe_common?.static_ips || []);
+    const list = currentConfigStaging?.ipoe_common?.static_ips;
+    if (Array.isArray(list) && list.length > 1) {
+      const sortedPairs = sortStagedList(list, st);
+      const changed = sortedPairs.some((p, i) => p.idx !== i);
+      if (changed) {
+        currentConfigStaging.ipoe_common.static_ips = sortedPairs.map(p => p.item);
+        renderStaticIPTable('ipoe', currentConfigStaging.ipoe_common.static_ips);
+        onConfigInputChanged();
+      } else {
+        renderStaticIPTable('ipoe', list);
+      }
+    } else {
+      renderStaticIPTable('ipoe', list || []);
+    }
   }
 }
 
@@ -388,570 +422,6 @@ function updateConfigSortIndicators() {
       }
     });
   });
-}
-
-function getPPPoEServerInstances() {
-  if (!currentConfigStaging) currentConfigStaging = {};
-  if (!currentConfigStaging.pppoe) currentConfigStaging.pppoe = {};
-  if (!Array.isArray(currentConfigStaging.pppoe.server_instances)) {
-    currentConfigStaging.pppoe.server_instances = [];
-  }
-  return currentConfigStaging.pppoe.server_instances;
-}
-
-function syncPPPoEServicesToStaging() {
-  if (!currentConfigStaging) currentConfigStaging = {};
-  if (!currentConfigStaging.pppoe) currentConfigStaging.pppoe = {};
-  currentConfigStaging.pppoe.server_instances = getPPPoEServerInstances();
-}
-
-function getPPPoEDefinedServices() {
-  const instances = getPPPoEServerInstances();
-  const set = new Set();
-  instances.forEach(inst => {
-    const name = (inst.name || '').trim();
-    if (name) set.add(name);
-  });
-  return Array.from(set);
-}
-
-function getPPPoECommonUsers() {
-  if (!currentConfigStaging) currentConfigStaging = {};
-  if (!currentConfigStaging.pppoe) currentConfigStaging.pppoe = {};
-  if (!Array.isArray(currentConfigStaging.pppoe.users)) {
-    currentConfigStaging.pppoe.users = [];
-  }
-  return currentConfigStaging.pppoe.users;
-}
-
-function syncPPPoECommonUsersToStaging() {
-  getPPPoECommonUsers();
-}
-
-function renderPPPoEConfigTab() {
-  const instances = getPPPoEServerInstances();
-  const srvTbody = document.getElementById('cfg_pppoe_servers_tbody');
-
-  // 1. サーバーテーブル描画 (サービス名, 閉域VRF, 操作)
-  if (srvTbody) {
-    if (instances.length === 0) {
-      srvTbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--text-faint); padding:12px;">サービス定義がありません。「＋ サービス追加」から追加できます。</td></tr>`;
-    } else {
-      srvTbody.innerHTML = sortStagedList(instances, configSortState.pppoeSrv).map(({ item: s, idx }) => {
-        return `
-          <tr>
-            <td><input type="text" class="table-input" value="${escapeHtml(s.name || '')}" maxlength="11" placeholder="例: OCN (最大11文字)" oninput="onPPPoEServerChanged(${idx}, 'name', this.value, this)"></td>
-            <td style="text-align:center; white-space:nowrap;">
-              <label class="vrf-toggle" title="閉域 VRF: ON にすると同一サービス内のクライアント同士のみ通信可能になります">
-                <input type="checkbox" ${s.vrf_enabled ? 'checked' : ''}
-                  onchange="onPPPoEServerChanged(${idx}, 'vrf_enabled', this.checked, this)">
-                <span class="vrf-toggle-label">🔒 閉域</span>
-              </label>
-            </td>
-            <td style="text-align:center;"><button class="btn-del-row" onclick="deletePPPoEServerRow(${idx})">削除</button></td>
-          </tr>
-        `;
-      }).join('');
-    }
-  }
-
-  // 2. クライアント認証セクション描画 (全 VLAN 共通)
-  renderPPPoEUsersTable();
-}
-
-let pppoeEditMode = 'table'; // 'table' or 'csv'
-
-function formatPPPoEUsersToCSV(users) {
-  if (!Array.isArray(users)) return '';
-  const lines = [
-    '# ユーザー名, パスワード, 割当IP, Service-Name, DDNSホスト名, 備考'
-  ];
-  users.forEach(u => {
-    const uname = (u.username || '').trim();
-    const pwd = (u.password || '').trim();
-    const ip = (u.ip || '').trim();
-    let srv = (u.service_name || u.ac_name || '*').trim() || '*';
-    srv = srv.replace(/\s+/g, '_');
-    const ddns = (u.ddns_v4 || '').trim();
-    const note = (u.note || '').trim();
-
-    // 全項目空の行はスキップ
-    if (!uname && !pwd && !ip && !note && !ddns) return;
-
-    lines.push(`${uname}, ${pwd}, ${ip}, ${srv}, ${ddns}, ${note}`);
-  });
-  return lines.join('\n');
-}
-
-function parsePPPoEUsersFromCSV(csvText) {
-  const list = [];
-  if (!csvText) return list;
-  const lines = csvText.split(/\r?\n/);
-  lines.forEach(rawLine => {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) return;
-
-    let parts = [];
-    if (line.includes('\t')) {
-      parts = line.split('\t').map(s => s.trim());
-    } else if (line.includes(',')) {
-      parts = line.split(',').map(s => s.trim());
-    } else {
-      parts = line.split(/\s+/).map(s => s.trim());
-    }
-
-    if (parts.length === 0) return;
-
-    const uname = parts[0] || '';
-    const pwd = parts[1] || '';
-    const ip = parts[2] || '';
-    let srv = (parts[3] || '*').replace(/\s+/g, '_');
-    if (!srv) srv = '*';
-
-    let ddns = '';
-    let note = '';
-
-    if (line.includes(',') || line.includes('\t')) {
-      ddns = parts[4] || '';
-      if (parts.length > 5) {
-        note = parts.slice(5).join(', ').trim();
-      }
-    } else {
-      // スペース区切り形式
-      if (parts.length === 5) {
-        note = parts[4];
-      } else if (parts.length >= 6) {
-        ddns = parts[4];
-        note = parts.slice(5).join(' ');
-      }
-    }
-
-    list.push({
-      username: uname,
-      password: pwd,
-      ip: ip,
-      service_name: srv,
-      ac_name: srv,
-      ddns_v4: ddns,
-      note: note
-    });
-  });
-  return list;
-}
-
-function togglePPPoEUserEditMode() {
-  const tableContainer = document.getElementById('cfg_pppoe_users_table_container');
-  const csvContainer = document.getElementById('cfg_pppoe_users_csv_container');
-  const toggleBtnText = document.getElementById('btn_pppoe_csv_toggle_text');
-  const addBtn = document.getElementById('btn_pppoe_add_user');
-  const textarea = document.getElementById('cfg_pppoe_users_csv_textarea');
-
-  if (pppoeEditMode === 'table') {
-    const users = getPPPoECommonUsers();
-    if (textarea) textarea.value = formatPPPoEUsersToCSV(users);
-    if (tableContainer) tableContainer.style.display = 'none';
-    if (addBtn) addBtn.style.display = 'none';
-    if (csvContainer) csvContainer.style.display = 'block';
-    if (toggleBtnText) toggleBtnText.textContent = '📊 テーブル編集モード';
-    pppoeEditMode = 'csv';
-    if (textarea) textarea.focus();
-  } else {
-    applyPPPoECSVToTable();
-    if (csvContainer) csvContainer.style.display = 'none';
-    if (tableContainer) tableContainer.style.display = 'block';
-    if (addBtn) addBtn.style.display = 'inline-block';
-    if (toggleBtnText) toggleBtnText.textContent = '📝 CSV編集モード';
-    pppoeEditMode = 'table';
-    renderPPPoEUsersTable();
-  }
-}
-
-function applyPPPoECSVToTable() {
-  const textarea = document.getElementById('cfg_pppoe_users_csv_textarea');
-  if (!textarea) return;
-
-  if (!currentConfigStaging.pppoe) currentConfigStaging.pppoe = {};
-  currentConfigStaging.pppoe.users = parsePPPoEUsersFromCSV(textarea.value);
-  renderPPPoEUsersTable();
-  onConfigInputChanged();
-}
-
-function onPPPoECSVInputChanged() {
-  const textarea = document.getElementById('cfg_pppoe_users_csv_textarea');
-  if (!textarea) return;
-
-  if (!currentConfigStaging.pppoe) currentConfigStaging.pppoe = {};
-  currentConfigStaging.pppoe.users = parsePPPoEUsersFromCSV(textarea.value);
-  onConfigInputChanged();
-}
-
-function renderPPPoEUsersTable() {
-  const usrTbody = document.getElementById('cfg_pppoe_users_tbody');
-  if (!usrTbody) return;
-
-  const usrList = getPPPoECommonUsers();
-  const definedServices = getPPPoEDefinedServices();
-
-  if (usrList.length === 0) {
-    usrTbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-faint); padding:12px;">登録ユーザーがありません。「＋ ユーザー追加」または「CSV編集モード」から追加できます。</td></tr>`;
-  } else {
-    usrTbody.innerHTML = sortStagedList(usrList, configSortState.pppoeUsr).map(({ item: u, idx }) => {
-      let currentSrv = (u.service_name || u.ac_name || '*').trim() || '*';
-      currentSrv = currentSrv.replace(/\s+/g, '_');
-      let optionsHtml = `<option value="*">* (全サービス共通 / 未指定)</option>`;
-      definedServices.forEach(s => {
-        const isSel = (s === currentSrv);
-        optionsHtml += `<option value="${escapeHtml(s)}"${isSel ? ' selected' : ''}>${escapeHtml(s)}</option>`;
-      });
-      if (currentSrv !== '*' && !definedServices.includes(currentSrv)) {
-        optionsHtml += `<option value="${escapeHtml(currentSrv)}" selected>${escapeHtml(currentSrv)} (未定義)</option>`;
-      }
-
-      return `
-        <tr>
-          <td><input type="text" class="table-input" value="${escapeHtml(u.username || '')}" placeholder="例: user01@example" oninput="onPPPoEUserChanged(${idx}, 'username', this.value)"></td>
-          <td><input type="text" class="table-input" value="${escapeHtml(u.password || '')}" placeholder="パスワード" oninput="onPPPoEUserChanged(${idx}, 'password', this.value)"></td>
-          <td><input type="text" class="table-input" value="${escapeHtml(u.ip || '')}" placeholder="192.168.1.1 / * / 空欄（プール）" oninput="onPPPoEUserChanged(${idx}, 'ip', this.value)"></td>
-          <td>
-            <select class="table-input pppoe-user-srv-select" data-user-idx="${idx}" onchange="onPPPoEUserChanged(${idx}, 'service_name', this.value); onPPPoEUserChanged(${idx}, 'ac_name', this.value);">
-              ${optionsHtml}
-            </select>
-          </td>
-          <td><input type="text" class="table-input ddns-input" value="${escapeHtml(u.ddns_v4 || '')}" placeholder="例: router1.pppoe.ocn.ad.jp" oninput="onPPPoEUserChanged(${idx}, 'ddns_v4', this.value); validateDDNSInput(this);"></td>
-          <td><input type="text" class="table-input" value="${escapeHtml(u.note || '')}" placeholder="備考" oninput="onPPPoEUserChanged(${idx}, 'note', this.value)"></td>
-          <td style="text-align:center;"><button class="btn-del-row" onclick="deletePPPoEUserRow(${idx})">削除</button></td>
-        </tr>
-      `;
-    }).join('');
-    usrTbody.querySelectorAll('.ddns-input').forEach(validateDDNSInput);
-  }
-}
-
-function updatePPPoEUserServiceSelects() {
-  const usrList = getPPPoECommonUsers();
-  const definedServices = getPPPoEDefinedServices();
-
-  const selects = document.querySelectorAll('.pppoe-user-srv-select');
-  selects.forEach(selectEl => {
-    const idx = parseInt(selectEl.getAttribute('data-user-idx'), 10);
-    const u = usrList[idx] || {};
-    let currentSrv = (u.service_name || u.ac_name || selectEl.value || '*').trim() || '*';
-    currentSrv = currentSrv.replace(/\s+/g, '_');
-    let optionsHtml = `<option value="*">* (全サービス共通 / 未指定)</option>`;
-    definedServices.forEach(s => {
-      const isSel = (s === currentSrv);
-      optionsHtml += `<option value="${escapeHtml(s)}"${isSel ? ' selected' : ''}>${escapeHtml(s)}</option>`;
-    });
-    if (currentSrv !== '*' && !definedServices.includes(currentSrv)) {
-      optionsHtml += `<option value="${escapeHtml(currentSrv)}" selected>${escapeHtml(currentSrv)} (未定義)</option>`;
-    }
-    if (selectEl.innerHTML !== optionsHtml) {
-      selectEl.innerHTML = optionsHtml;
-      selectEl.value = currentSrv;
-    }
-  });
-}
-
-function addPPPoEServerRow() {
-  const instances = getPPPoEServerInstances();
-
-  const existingNames = new Set(instances.map(s => (s.name || '').trim()).filter(Boolean));
-  let nextNum = 1;
-  let newName = `Group${nextNum}`;
-  while (existingNames.has(newName)) {
-    nextNum++;
-    newName = `Group${nextNum}`;
-  }
-
-  instances.push({
-    name: newName,
-    vrf_enabled: false
-  });
-
-  syncPPPoEServicesToStaging();
-  renderPPPoEConfigTab();
-  onConfigInputChanged();
-}
-
-function deletePPPoEServerRow(idx) {
-  const instances = getPPPoEServerInstances();
-  if (instances[idx]) {
-    instances.splice(idx, 1);
-    syncPPPoEServicesToStaging();
-    renderPPPoEConfigTab();
-    onConfigInputChanged();
-  }
-}
-
-function onPPPoEServerChanged(idx, key, val, inputEl) {
-  const instances = getPPPoEServerInstances();
-  const inst = instances[idx];
-  if (!inst) return;
-
-  if (key === 'name') {
-    // スペースはアンダースコアに変換、最大11文字に制限
-    let normalized = (val || '').replace(/\s+/g, '_');
-    if (normalized.length > 11) {
-      normalized = normalized.slice(0, 11);
-    }
-    if (inputEl && inputEl.value !== normalized) {
-      const start = inputEl.selectionStart;
-      const end = inputEl.selectionEnd;
-      inputEl.value = normalized;
-      if (start !== null && end !== null) {
-        inputEl.setSelectionRange(Math.min(start, 11), Math.min(end, 11));
-      }
-    }
-    val = normalized;
-  } else if (key === 'vrf_enabled') {
-    val = !!val; // boolean に正規化
-  }
-  inst[key] = val;
-  syncPPPoEServicesToStaging();
-  if (key === 'name') {
-    updatePPPoEUserServiceSelects();
-  }
-  onConfigInputChanged();
-}
-
-function addPPPoEUserRow() {
-  const usrList = getPPPoECommonUsers();
-  usrList.unshift({ username: '', password: '', ip: '', service_name: '*', ac_name: '*', ddns_v4: '', note: '' });
-  syncPPPoECommonUsersToStaging();
-  renderPPPoEConfigTab();
-  onConfigInputChanged();
-}
-
-function deletePPPoEUserRow(idx) {
-  const usrList = getPPPoECommonUsers();
-  if (usrList[idx]) {
-    usrList.splice(idx, 1);
-    syncPPPoECommonUsersToStaging();
-    renderPPPoEConfigTab();
-    onConfigInputChanged();
-  }
-}
-
-function onPPPoEUserChanged(idx, key, val) {
-  const usrList = getPPPoECommonUsers();
-  if (usrList[idx]) {
-    if (key === 'service_name' || key === 'ac_name') {
-      val = (val || '').replace(/\s+/g, '_');
-    }
-    usrList[idx][key] = val;
-    syncPPPoECommonUsersToStaging();
-    onConfigInputChanged();
-  }
-}
-
-function buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans) {
-  const configuredSet = new Set(configuredVlans.map(v => v.vlan));
-  let optionsHtml = `<option value=""${!currentVlan ? ' selected' : ''}>-- 固定IP VLANを選択 --</option>`;
-  configuredVlans.forEach(({ vlan, type: vType }) => {
-    const isSel = (vlan === currentVlan);
-    optionsHtml += `<option value="${escapeHtml(vlan)}"${isSel ? ' selected' : ''}>${escapeHtml(vlan)} (${escapeHtml(vType)})</option>`;
-  });
-  if (currentVlan && !configuredSet.has(currentVlan)) {
-    optionsHtml += `<option value="${escapeHtml(currentVlan)}" selected>${escapeHtml(currentVlan)} (固定IP未定義)</option>`;
-  }
-  return optionsHtml;
-}
-
-function updateStaticIPVlanSelects() {
-  const list = currentConfigStaging?.ipoe_common?.static_ips || [];
-  const configuredVlans = getConfiguredStaticIPVlans();
-  const selects = document.querySelectorAll('.ipoe-static-vlan-select');
-  selects.forEach(selectEl => {
-    const idx = parseInt(selectEl.getAttribute('data-static-idx'), 10);
-    const item = list[idx] || {};
-    const currentVlan = String(item.vlan || selectEl.value || '').trim();
-    const optionsHtml = buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans);
-    if (selectEl.innerHTML !== optionsHtml) {
-      selectEl.innerHTML = optionsHtml;
-      selectEl.value = currentVlan;
-    }
-  });
-}
-
-function formatCombinedPrefix(baseSubnet, val, defaultLen = '64') {
-  if (!val) return `${baseSubnet}::/${defaultLen}`;
-  let clean = val.replace(/\$\{BASE_SUBNET\}/g, baseSubnet).trim();
-  clean = clean.replace(/\/.*$/, '').replace(/:+$/, '');
-  if (!clean.includes(':')) {
-    clean = `${baseSubnet}:${clean}`;
-  }
-  return `${clean}::/${defaultLen}`;
-}
-
-function formatCombinedSuffix(baseSubnet, baseVal, suffixVal, fallbackSuffix = '1') {
-  let cleanBase = (baseVal || '').replace(/\$\{BASE_SUBNET\}/g, baseSubnet).trim();
-  cleanBase = cleanBase.replace(/\/.*$/, '').replace(/:+$/, '');
-  if (!cleanBase.includes(':')) {
-    cleanBase = `${baseSubnet}:${cleanBase}`;
-  }
-  const cleanSuffix = (suffixVal || fallbackSuffix).replace(/^:+/, '');
-  return `${cleanBase}::${cleanSuffix}`;
-}
-
-function updateConfigCurrentValueDisplays() {
-  try {
-    const getVal = (id, fallback = '') => {
-      const el = document.getElementById(id);
-      return el ? (el.value.trim() || fallback) : fallback;
-    };
-
-    const mgtIpRaw = getVal('cfg_MGT_IP', '192.168.0.107/24') || '192.168.0.107';
-    const mgtIp = mgtIpRaw.split('/')[0].trim();
-    const dashPort = getVal('cfg_WEB_DASHBOARD_PORT', '1600') || '1600';
-
-    const baseSubnet = (getVal('cfg_BASE_SUBNET', '2400:4150') || '2400:4150').replace(/:+$/, '');
-    const brPrefixRaw = getVal('cfg_BR_PREFIX', '${BASE_SUBNET}:3620') || '${BASE_SUBNET}:3620';
-    const provPrefixRaw = getVal('cfg_MAPE_PROV_PREFIX', '${BASE_SUBNET}:99') || '${BASE_SUBNET}:99';
-    const brGateway = getVal('cfg_BR_GATEWAY', '::ff0a') || '::ff0a';
-
-    // Tab 4 values (also used in BR_GATEWAY preview)
-    const slaacBase = getVal('cfg_SLAAC_BR_BASE', '1000') || '1000';
-    const slaacFixPrefix = getVal('cfg_SLAAC_FIX_BR_PREFIX', '3000') || '3000';
-    const pdPool = getVal('cfg_PD_POOL', '2000') || '2000';
-    const pdFixPool = getVal('cfg_PD_FIX_POOL', '4000') || '4000';
-    const hgwBase = getVal('cfg_HGW_BR_BASE', '5000') || '5000';
-    const hgwFixBase = getVal('cfg_HGW_FIX_BR_BASE', '6000') || '6000';
-
-    const setDisplay = (id, text) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = text;
-    };
-
-    // Tab 1: VLAN & 基盤ネットワーク設定
-    setDisplay('cur_WEB_DASHBOARD_PORT', `${mgtIp}:${dashPort}`);
-
-    // Tab 3: IPoE 共通
-    setDisplay('cur_BASE_SUBNET', `${baseSubnet}::/32`);
-    setDisplay('cur_BR_PREFIX', formatCombinedPrefix(baseSubnet, brPrefixRaw, '48'));
-    setDisplay('cur_MAPE_PROV_PREFIX', formatCombinedPrefix(baseSubnet, provPrefixRaw, '48'));
-
-    const gwEl = document.getElementById('cur_BR_GATEWAY');
-    if (gwEl) {
-      const gwSlaacDyn = formatCombinedSuffix(baseSubnet, slaacBase, brGateway, 'ff0a');
-      const gwSlaacFix = formatCombinedSuffix(baseSubnet, slaacFixPrefix, brGateway, 'ff0a');
-      const gwHgwDyn = formatCombinedSuffix(baseSubnet, hgwBase, brGateway, 'ff0a');
-      const gwHgwFix = formatCombinedSuffix(baseSubnet, hgwFixBase, brGateway, 'ff0a');
-      gwEl.innerHTML = `
-        <span style="color:var(--text-muted); font-weight:500;">SLAAC動的:</span><span>${escapeHtml(gwSlaacDyn)}</span>
-        <span style="color:var(--text-muted); font-weight:500;">SLAAC固定:</span><span>${escapeHtml(gwSlaacFix)}</span>
-        <span style="color:var(--text-muted); font-weight:500;">HGW動的:</span><span>${escapeHtml(gwHgwDyn)}</span>
-        <span style="color:var(--text-muted); font-weight:500;">HGW固定:</span><span>${escapeHtml(gwHgwFix)}</span>
-      `;
-    }
-
-    // Tab 4: MAP-E 方式設定
-    setDisplay('cur_SLAAC_BR_BASE', formatCombinedPrefix(baseSubnet, slaacBase, '64'));
-    setDisplay('cur_SLAAC_FIX_BR_PREFIX', formatCombinedPrefix(baseSubnet, slaacFixPrefix, '64'));
-    setDisplay('cur_PD_POOL', formatCombinedPrefix(baseSubnet, pdPool, '56'));
-    setDisplay('cur_PD_FIX_POOL', formatCombinedPrefix(baseSubnet, pdFixPool, '56'));
-    setDisplay('cur_HGW_BR_BASE', formatCombinedPrefix(baseSubnet, hgwBase, '64'));
-    setDisplay('cur_HGW_FIX_BR_BASE', formatCombinedPrefix(baseSubnet, hgwFixBase, '64'));
-  } catch (err) {
-    console.error('Failed to update current value displays:', err);
-  }
-}
-
-function renderStaticIPTable(type, list) {
-  const tbody = document.getElementById(`cfg_${type}_static_tbody`);
-  if (!tbody) return;
-  if (!list || list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-faint); padding:12px;">固定 IP / 回線備考の登録はありません。「＋ 回線追加」から登録できます。</td></tr>`;
-  } else {
-    const configuredVlans = getConfiguredStaticIPVlans();
-    tbody.innerHTML = sortStagedList(list, configSortState.ipoeStatic).map(({ item, idx }) => {
-      const currentVlan = String(item.vlan || '').trim();
-      const optionsHtml = buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans);
-      return `
-        <tr>
-          <td>
-            <select class="table-input ipoe-static-vlan-select" data-static-idx="${idx}" onchange="onStaticIPChanged('${type}', ${idx}, 'vlan', this.value)">
-              ${optionsHtml}
-            </select>
-          </td>
-          <td><input type="text" class="table-input" value="${escapeHtml(item.ip || '')}" placeholder="空欄で動的 (例: 192.168.200.1/32)" oninput="onStaticIPChanged('${type}', ${idx}, 'ip', this.value)" onblur="onStaticIPBlur('${type}', ${idx}, this)"></td>
-          <td><input type="text" class="table-input ddns-input" value="${escapeHtml(item.ddns_v6 || '')}" placeholder="例: cebox1.p-ns.flets-west.jp" oninput="onStaticIPChanged('${type}', ${idx}, 'ddns_v6', this.value); validateDDNSInput(this);"></td>
-          <td><input type="text" class="table-input ddns-input" value="${escapeHtml(item.ddns_v4 || '')}" placeholder="例: cebox1.v4.flets-west.jp" oninput="onStaticIPChanged('${type}', ${idx}, 'ddns_v4', this.value); validateDDNSInput(this);"></td>
-          <td><input type="text" class="table-input" value="${escapeHtml(item.note || '')}" placeholder="例: 動的検証機 (NEC Aterm)" oninput="onStaticIPChanged('${type}', ${idx}, 'note', this.value)"></td>
-          <td style="text-align:center;"><button class="btn-del-row" onclick="deleteStaticIPRow('${type}', ${idx})">削除</button></td>
-        </tr>
-      `;
-    }).join('');
-    tbody.querySelectorAll('.ddns-input').forEach(validateDDNSInput);
-  }
-}
-
-function normalizeIPv4Subnet(cidrStr) {
-  if (!cidrStr || typeof cidrStr !== 'string') return cidrStr;
-  const trimmed = cidrStr.trim();
-  if (!trimmed.includes('/')) return trimmed;
-  const parts = trimmed.split('/');
-  if (parts.length !== 2) return trimmed;
-  const ip = parts[0].trim();
-  const prefixLen = parseInt(parts[1].trim(), 10);
-  if (isNaN(prefixLen) || prefixLen < 0 || prefixLen > 32) return trimmed;
-
-  const octets = ip.split('.').map(Number);
-  if (octets.length !== 4 || octets.some(o => isNaN(o) || o < 0 || o > 255)) return trimmed;
-
-  const ipNum = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
-  const mask = prefixLen === 0 ? 0 : (~0 << (32 - prefixLen)) >>> 0;
-  const netNum = (ipNum & mask) >>> 0;
-
-  const n1 = (netNum >>> 24) & 255;
-  const n2 = (netNum >>> 16) & 255;
-  const n3 = (netNum >>> 8) & 255;
-  const n4 = netNum & 255;
-
-  return `${n1}.${n2}.${n3}.${n4}/${prefixLen}`;
-}
-
-function onStaticIPBlur(type, idx, inputEl) {
-  if (!inputEl) return;
-  const raw = inputEl.value;
-  const normalized = normalizeIPv4Subnet(raw);
-  if (normalized && normalized !== raw) {
-    inputEl.value = normalized;
-    onStaticIPChanged(type, idx, 'ip', normalized);
-  }
-}
-
-function addStaticIPRow(type) {
-  if (!currentConfigStaging) currentConfigStaging = {};
-  const targetObj = (type === 'ipoe')
-    ? (currentConfigStaging.ipoe_common = currentConfigStaging.ipoe_common || {})
-    : (currentConfigStaging[type] = currentConfigStaging[type] || {});
-  if (!Array.isArray(targetObj.static_ips)) {
-    targetObj.static_ips = [];
-  }
-  targetObj.static_ips.unshift({ vlan: '', ip: '', ddns_v6: '', ddns_v4: '', note: '' });
-  renderStaticIPTable(type, targetObj.static_ips);
-  onConfigInputChanged();
-}
-
-function deleteStaticIPRow(type, idx) {
-  const targetObj = (type === 'ipoe')
-    ? currentConfigStaging?.ipoe_common
-    : currentConfigStaging?.[type];
-  if (targetObj?.static_ips) {
-    targetObj.static_ips.splice(idx, 1);
-    renderStaticIPTable(type, targetObj.static_ips);
-    onConfigInputChanged();
-  }
-}
-
-function onStaticIPChanged(type, idx, key, val) {
-  const targetObj = (type === 'ipoe')
-    ? currentConfigStaging?.ipoe_common
-    : currentConfigStaging?.[type];
-  if (targetObj?.static_ips?.[idx]) {
-    targetObj.static_ips[idx][key] = val;
-    onConfigInputChanged();
-  }
 }
 
 function readFormValuesToStaging() {
@@ -1011,12 +481,21 @@ function readFormValuesToStaging() {
   });
 
   // PPPoE CSV 編集モードが開かれている場合はテキストエリアの内容を同期
-  if (pppoeEditMode === 'csv') {
+  if (typeof pppoeEditMode !== 'undefined' && pppoeEditMode === 'csv') {
     const textarea = document.getElementById('cfg_pppoe_users_csv_textarea');
     if (textarea) {
       const parsedUsers = parsePPPoEUsersFromCSV(textarea.value);
       if (!currentConfigStaging.pppoe) currentConfigStaging.pppoe = {};
       currentConfigStaging.pppoe.users = parsedUsers;
+    }
+  }
+
+  // IPoE CSV 編集モードが開かれている場合はテキストエリアの内容を同期
+  if (typeof ipoeEditMode !== 'undefined' && ipoeEditMode === 'csv') {
+    const textarea = document.getElementById('cfg_ipoe_static_csv_textarea');
+    if (textarea) {
+      if (!currentConfigStaging.ipoe_common) currentConfigStaging.ipoe_common = {};
+      currentConfigStaging.ipoe_common.static_ips = parseIPoEStaticFromCSV(textarea.value);
     }
   }
 }
@@ -1168,32 +647,39 @@ function validateConfigData(config) {
     }
   });
 
-  // 2. 固定IP設定
+  // 2. 固定IP・DDNS設定
   const staticIps = config.ipoe_common?.static_ips;
   if (Array.isArray(staticIps)) {
     const seenVlans = new Set();
     staticIps.forEach((entry, idx) => {
       const vlan = (entry.vlan || '').trim();
       const ip = (entry.ip || '').trim();
+      const ddnsV6 = (entry.ddns_v6 || '').trim();
+      const ddnsV4 = (entry.ddns_v4 || '').trim();
       const note = (entry.note || '').trim();
       const rowNum = idx + 1;
 
       // すべて空欄の行は入力意図がないため読み飛ばす
-      if (!vlan && !ip && !note) return;
+      if (!vlan && !ip && !ddnsV6 && !ddnsV4 && !note) return;
 
       if (!vlan) {
-        errors.push(`固定IP設定: ${rowNum}行目のVLAN番号が未入力です。`);
+        errors.push(`IPoE クライアント登録: ${rowNum}行目のVLAN番号が未入力です。`);
       } else if (!/^\d+$/.test(vlan) || parseInt(vlan, 10) < 1 || parseInt(vlan, 10) > 4094) {
-        errors.push(`固定IP設定: ${rowNum}行目「${vlan}」は有効なVLAN番号（1〜4094の半角数字）ではありません。`);
-      } else if (seenVlans.has(String(parseInt(vlan, 10)))) {
-        errors.push(`固定IP設定: VLAN番号「${vlan}」が重複しています。`);
+        errors.push(`IPoE クライアント登録: ${rowNum}行目「${vlan}」は有効なVLAN番号（1〜4094の半角数字）ではありません。`);
       } else {
-        seenVlans.add(String(parseInt(vlan, 10)));
+        const normalizedVlan = String(parseInt(vlan, 10));
+        if (seenVlans.has(normalizedVlan)) {
+          errors.push(`IPoE クライアント登録: VLAN番号「${vlan}」が重複しています。`);
+        } else {
+          seenVlans.add(normalizedVlan);
+        }
       }
 
-      // IPv4プレフィックスが空欄の場合は '-' に補完
-      if (!ip) {
-        entry.ip = '-';
+      if (ddnsV6 && ddnsV6 !== '-' && !isValidDDNSHostname(ddnsV6)) {
+        errors.push(`IPoE クライアント登録: ${rowNum}行目の IPv6 DDNS ホスト名「${ddnsV6}」の形式が不正です。`);
+      }
+      if (ddnsV4 && ddnsV4 !== '-' && !isValidDDNSHostname(ddnsV4)) {
+        errors.push(`IPoE クライアント登録: ${rowNum}行目の IPv4 DDNS ホスト名「${ddnsV4}」の形式が不正です。`);
       }
     });
   }
@@ -1283,8 +769,6 @@ async function executeApplyConfig() {
   }
 }
 
-let lastApplySuccess = false;
-
 function closeApplyProgressModal() {
   const pModal = document.getElementById('applyProgressModal');
   if (pModal) pModal.style.display = 'none';
@@ -1362,3 +846,30 @@ async function executeRestartContainers() {
   }
 }
 
+if (typeof showToast === 'undefined') {
+  var showToast = function (message, isSuccess = true) {
+    const container = document.getElementById('toastContainer');
+    if (!container) return;
+    const toast = document.createElement('div');
+    toast.className = `toast ${isSuccess ? 'toast-success' : 'toast-error'}`;
+    toast.innerHTML = `<span>${isSuccess ? '✓' : '⚠️'}</span> <span>${message}</span>`;
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateY(10px)';
+      toast.style.transition = 'all 0.3s';
+      setTimeout(() => toast.remove(), 300);
+    }, 3500);
+  };
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  if (!document.body.classList.contains('config-page')) return;
+  await loadConfigData();
+  const hash = window.location.hash;
+  let tab = 1;
+  if (hash.startsWith('#tab=')) {
+    tab = parseInt(hash.replace('#tab=', ''), 10) || 1;
+  }
+  switchConfigTab(tab);
+});

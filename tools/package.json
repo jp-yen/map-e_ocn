@@ -5,8 +5,8 @@
   "description": "Static validation tools for the MAP-E web-dashboard frontend",
   "type": "module",
   "scripts": {
-    "validate:css": "node validate_css.mjs ../web-dashboard/static/css/main.css",
-    "validate:js": "node validate.mjs ../web-dashboard/static/js/main.js ../web-dashboard/static/js/theme-manager.js ../web-dashboard/static/js/bearded-themes.js",
+    "validate:css": "node validate_css.mjs ../web-dashboard/static/css/main.css ../web-dashboard/static/css/tool-logs.css ../web-dashboard/static/css/tool-mape-calc.css ../web-dashboard/static/css/tool-ping.css ../web-dashboard/static/css/tool-routes.css ../web-dashboard/static/css/tool-interfaces.css",
+    "validate:js": "node validate.mjs ../web-dashboard/static/js/main.js ../web-dashboard/static/js/tables.js ../web-dashboard/static/js/modals.js ../web-dashboard/static/js/modal-tools.js ../web-dashboard/static/js/config-editor.js ../web-dashboard/static/js/config-pppoe.js ../web-dashboard/static/js/config-ipoe.js ../web-dashboard/static/js/theme-manager.js ../web-dashboard/static/js/bearded-themes.js ../web-dashboard/static/js/tool-logs.js ../web-dashboard/static/js/tool-mape-calc.js ../web-dashboard/static/js/tool-ping.js ../web-dashboard/static/js/tool-routes.js ../web-dashboard/static/js/tool-interfaces.js",
     "validate": "npm run validate:js && npm run validate:css"
   },
   "dependencies": {

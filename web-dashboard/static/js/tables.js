@@ -66,6 +66,8 @@ serviceColorMap.set('SLAAC 固定', 1);    // 2. Vivid Purple (#6d28d9)
 serviceColorMap.set('SLAAC (固定IP)', 1);
 serviceColorMap.set('DHCP-PD 固定', 3);  // 4. Dark Amber (#b45309)
 serviceColorMap.set('DHCP-PD (固定IP)', 3);
+serviceColorMap.set('HGW 動的', 5);      // 6. Deep Teal (#0f766e)
+serviceColorMap.set('HGW 固定', 4);      // 5. Crimson Rose (#be123c)
 
 function getServiceBadgeStyle(serviceName) {
   if (!serviceName || serviceName === '*' || serviceName === '-') return '';

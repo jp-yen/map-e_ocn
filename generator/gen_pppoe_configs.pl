@@ -11,8 +11,8 @@ my $script_dir = dirname(__FILE__);
 my $config_file = "$script_dir/../map-e.conf";
 check_config($config_file);
 
-my $mode = shift @ARGV || '';
-my $target_vlan = shift @ARGV || '';
+my $mode           = shift @ARGV || '';
+my $target_vlan    = shift @ARGV || '';
 my $target_service = shift @ARGV || '';
 
 my $mape_if            = $ENV{MAPE_IF};
@@ -65,19 +65,29 @@ sub get_auth_conf_path {
     return "$script_dir/../pppoe.conf";
 }
 
+sub ipv4_to_int {
+    my ($ip) = @_;
+    my @octets = split(/\./, $ip);
+    return undef unless @octets == 4;
+    return ($octets[0] << 24) + ($octets[1] << 16) + ($octets[2] << 8) + $octets[3];
+}
+
+sub int_to_ipv4 {
+    my ($num) = @_;
+    return sprintf("%d.%d.%d.%d",
+        ($num >> 24) & 0xFF,
+        ($num >> 16) & 0xFF,
+        ($num >> 8)  & 0xFF,
+        $num & 0xFF
+    );
+}
+
 # Helper: calculate server IP for index
 sub calc_server_ip {
     my ($base_ip, $idx) = @_;
-    my @octets = split(/\./, $base_ip);
-    die "Invalid base IP: $base_ip" unless @octets == 4;
-    my $ip_num = ($octets[0] << 24) + ($octets[1] << 16) + ($octets[2] << 8) + $octets[3];
-    $ip_num += $idx;
-    return sprintf("%d.%d.%d.%d",
-        ($ip_num >> 24) & 0xFF,
-        ($ip_num >> 16) & 0xFF,
-        ($ip_num >> 8)  & 0xFF,
-        $ip_num & 0xFF
-    );
+    my $ip_num = ipv4_to_int($base_ip);
+    die "Invalid base IP: $base_ip" unless defined $ip_num;
+    return int_to_ipv4($ip_num + $idx);
 }
 
 # Helper: calculate first host IP for a given CIDR
@@ -86,30 +96,15 @@ sub calc_server_ip {
 sub parse_client_ip_and_route {
     my ($cidr) = @_;
     $cidr =~ s/^\s+|\s+$//g;
-    
+
     if ($cidr =~ m|^(\d+\.\d+\.\d+\.\d+)/(\d+)$|) {
         my ($ip, $mask) = ($1, $2);
-        if ($mask == 32) {
-            return ($ip, undef);
-        }
-        my @octets = split(/\./, $ip);
-        my $ip_num = ($octets[0] << 24) + ($octets[1] << 16) + ($octets[2] << 8) + $octets[3];
-        my $mask_num = (0xFFFFFFFF << (32 - $mask)) & 0xFFFFFFFF;
-        my $net_num = $ip_num & $mask_num;
-        my $client_ip_num = ($ip_num != $net_num) ? $ip_num : ($net_num + 1); # Use specified IP if host, or .1 if network
-        my $client_ip = sprintf("%d.%d.%d.%d",
-            ($client_ip_num >> 24) & 0xFF,
-            ($client_ip_num >> 16) & 0xFF,
-            ($client_ip_num >> 8)  & 0xFF,
-            $client_ip_num & 0xFF
-        );
-        my $net_ip = sprintf("%d.%d.%d.%d",
-            ($net_num >> 24) & 0xFF,
-            ($net_num >> 16) & 0xFF,
-            ($net_num >> 8)  & 0xFF,
-            $net_num & 0xFF
-        );
-        return ($client_ip, "$net_ip/$mask");
+        return ($ip, undef) if $mask == 32;
+        my $ip_num        = ipv4_to_int($ip);
+        my $mask_num      = (0xFFFFFFFF << (32 - $mask)) & 0xFFFFFFFF;
+        my $net_num       = $ip_num & $mask_num;
+        my $client_ip_num = ($ip_num != $net_num) ? $ip_num : ($net_num + 1);
+        return (int_to_ipv4($client_ip_num), int_to_ipv4($net_num) . "/$mask");
     } elsif ($cidr =~ m|^\d+\.\d+\.\d+\.\d+$|) {
         return ($cidr, undef);
     }
@@ -119,10 +114,7 @@ sub parse_client_ip_and_route {
 sub matches_service_name {
     my ($srv_spec, $server_srv) = @_;
     return 1 if !$srv_spec || $srv_spec eq '*'; # '*' ならすべてに追加
-    
-    if ($server_srv && lc($srv_spec) eq lc($server_srv)) {
-        return 1;
-    }
+    return 1 if $server_srv && lc($srv_spec) eq lc($server_srv);
     return 0;
 }
 
@@ -219,19 +211,16 @@ sub parse_auth_conf {
     return @entries;
 }
 
-if ($mode eq 'list_vlans') {
+sub cmd_list_vlans {
     print join(" ", @pppoe_vlans) . "\n";
-    exit 0;
 }
 
-if ($mode eq 'list_all_services') {
+sub cmd_list_all_services {
     my @srvs = get_all_services();
     print join(" ", @srvs) . "\n";
-    exit 0;
 }
 
-# --- 統合モード: 全サービスのシークレットを一括出力 (重複除去) ---
-if ($mode eq 'all_secrets') {
+sub cmd_all_secrets {
     my $conf_file = get_auth_conf_path();
     my @all_services = get_all_services();
     my %seen;
@@ -239,8 +228,7 @@ if ($mode eq 'all_secrets') {
     print "# client server secret IP-addresses\n";
     # まず全サービスに所属するユーザーを出力
     for my $srv (@all_services) {
-        my @entries = parse_auth_conf($conf_file, $srv);
-        for my $e (@entries) {
+        for my $e (parse_auth_conf($conf_file, $srv)) {
             next if $seen{$e->{user}}++;
             # client_ip が空の場合はプール払い出し -> chap-secrets に * を出力
             my $ip_field = $e->{client_ip} ne '' ? $e->{client_ip} : '*';
@@ -248,55 +236,49 @@ if ($mode eq 'all_secrets') {
         }
     }
     # 次にサービス '*' (全対象) のユーザーを追加
-    my @entries_all = parse_auth_conf($conf_file, undef);
-    for my $e (@entries_all) {
+    for my $e (parse_auth_conf($conf_file, undef)) {
         next if $seen{$e->{user}}++;
         my $ip_field = $e->{client_ip} ne '' ? $e->{client_ip} : '*';
         printf("%-30s * %-20s %s\n", "\"$e->{user}\"", "\"$e->{pass}\"", $ip_field);
     }
-    exit 0;
 }
 
-# --- 統合モード: 全サービスのルートを一括出力 ---
-if ($mode eq 'all_routes') {
+sub cmd_all_routes {
     my $conf_file = get_auth_conf_path();
     my @all_services = get_all_services();
     my %seen;
     print "# Unified delegated routes (Generated via gen_pppoe_configs.pl)\n";
     for my $srv (@all_services) {
-        my @entries = parse_auth_conf($conf_file, $srv);
-        for my $e (@entries) {
+        for my $e (parse_auth_conf($conf_file, $srv)) {
             next unless $e->{delegated_route};
             next if $seen{$e->{user}}++;
             printf("%s %s\n", $e->{user}, $e->{delegated_route});
             printf("%s %s\n", $e->{client_ip}, $e->{delegated_route});
         }
     }
-    exit 0;
 }
 
-# --- 統合モード: user-services.conf 生成 (ユーザー名 -> サービス名 + VRF設定) ---
-if ($mode eq 'user_services') {
+sub cmd_user_services {
     my $conf_file = get_auth_conf_path();
     my @all_services = get_all_services();
     my %seen;
     print "# user-services.conf (Generated via gen_pppoe_configs.pl)\n";
     print "# Format: <username> <service_name> <vrf_enabled:0|1> <server_ip>\n";
     for my $srv (@all_services) {
-        my $safe_srv = $srv; $safe_srv =~ s/[^A-Za-z0-9_]/_/g;
+        my $safe_srv = $srv;
+        $safe_srv =~ s/[^A-Za-z0-9_]/_/g;
         my $vrf_enabled = (($ENV{"PPPOE_VRF_ENABLED_${srv}"} // $ENV{"PPPOE_VRF_ENABLED_${safe_srv}"}) // '0') eq '1' ? '1' : '0';
         my $server_ip = $ENV{"PPPOE_SERVER_IP_${srv}"} || $ENV{"PPPOE_SERVER_IP_${safe_srv}"} || '';
-        my @entries = parse_auth_conf($conf_file, $srv);
-        for my $e (@entries) {
+        for my $e (parse_auth_conf($conf_file, $srv)) {
             next if $seen{$e->{user}}++;
             printf("%-30s %-20s %s %s\n", $e->{user}, $srv, $vrf_enabled, $server_ip);
         }
     }
-    exit 0;
 }
 
-if ($mode eq 'options' || $mode eq 'srv_options') {
-    my $srv = ($mode eq 'srv_options') ? $target_vlan : ($target_service || $target_vlan);
+sub cmd_options {
+    my ($opt_mode, $vlan, $service) = @_;
+    my $srv = ($opt_mode eq 'srv_options') ? $vlan : ($service || $vlan);
     my $br_ipv4 = $ENV{BR_IPV4_ADDR} || '';
     unless ($br_ipv4) {
         my $conf = load_conf_file($config_file);
@@ -318,14 +300,13 @@ debug
 ${dns_opt}# Note: rp-pppoe.so plugin is automatically loaded by pppoe-server via command-line arguments.
 # Do not specify "plugin rp-pppoe.so" here to avoid duplication errors.
 EOF
-    exit 0;
 }
 
-if ($mode eq 'syslog_update') {
+sub cmd_syslog_update {
     my $syslog_conf_path = "$script_dir/../syslog-ng/syslog-ng.conf";
     unless (-f $syslog_conf_path) {
         warn "syslog-ng.conf not found at $syslog_conf_path\n";
-        exit 0;
+        return;
     }
 
     # 統合型: 単一の pppoe-server ソケットに切り替え
@@ -354,10 +335,9 @@ if ($mode eq 'syslog_update') {
     close($out);
 
     print "Updated syslog-ng.conf for unified PPPoE server\n";
-    exit 0;
 }
 
-if ($mode eq 'vrf_setup') {
+sub cmd_vrf_setup {
     my $user_services_path = shift @ARGV || "$script_dir/../pppoe/srv-unified/user-services.conf";
     my %vrf_services;
     if (-f $user_services_path) {
@@ -396,11 +376,9 @@ if ($mode eq 'vrf_setup') {
             print "ip route replace local $br_ipv4_addr dev lo table $table_id\n";
         }
     }
-    exit 0;
 }
 
-if ($mode eq 'compose') {
-
+sub cmd_compose {
     print <<"EOF";
 # docker-compose.yml (Generated via gen_pppoe_configs.pl)
 # Manages MAP-E Router services and PPPoE server containers
@@ -597,6 +575,7 @@ EOF
       - /usr/libexec/docker/cli-plugins:/usr/libexec/docker/cli-plugins:ro
       - /etc/network:/etc/network:rw
       - /etc/sysctl.d:/etc/sysctl.d:rw
+      - /etc/tmpfiles.d:/etc/tmpfiles.d:rw
       - /var/log:/var/log:ro
       - /run/kea:/run/kea:rw
       - kea_leases:/var/lib/kea:ro
@@ -625,8 +604,24 @@ volumes:
   syslog_socket:
 
 EOF
+}
+
+my %COMMANDS = (
+    list_vlans        => \&cmd_list_vlans,
+    list_all_services => \&cmd_list_all_services,
+    all_secrets       => \&cmd_all_secrets,
+    all_routes        => \&cmd_all_routes,
+    user_services     => \&cmd_user_services,
+    options           => sub { cmd_options('options', $target_vlan, $target_service) },
+    srv_options       => sub { cmd_options('srv_options', $target_vlan, $target_service) },
+    syslog_update     => \&cmd_syslog_update,
+    vrf_setup         => \&cmd_vrf_setup,
+    compose           => \&cmd_compose,
+);
+
+if (my $handler = $COMMANDS{$mode}) {
+    $handler->();
     exit 0;
 }
 
 die "Usage: $0 [list_vlans|list_all_services|all_secrets|all_routes|user_services|srv_options [service]|syslog_update|compose|vrf_setup]\n";
-

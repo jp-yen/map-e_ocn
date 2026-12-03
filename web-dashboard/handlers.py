@@ -4,28 +4,138 @@ Section 4: HTTP Request Handling & Dispatch
   - DashboardHandler : 全 API エンドポイントのルーティングと処理
 """
 
+import datetime
+import ipaddress
+import json
 import os
 import re
-import json
+import subprocess
+import sys
 import time
-import datetime
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, urlparse
 
 from constants import WORKSPACE_DIR, STATIC_DIR
-from config import ConfigManager
+from config_app import APP_CONFIG, calc_br_ipv6
+from config_parsers import parse_static_ips
+from config_manager import ConfigManager
+from host_syncer import run_mape_tunnel_sync
+from log_utils import parse_line_datetime, detect_log_level, fetch_logs_by_type
+from ping_worker import sync_active_ping_targets
+from collectors import PPPoECollector, MAPECollector
 from utils import (
-    run_cmd, KeaClient, calc_br_ipv6, delete_dynamic_mape_routes,
-    parse_line_datetime, detect_log_level, fetch_logs_by_type,
+    run_cmd,
+    KeaClient,
+    delete_dynamic_mape_routes,
     get_container_statuses,
 )
-from collectors import PPPoECollector, MAPECollector, sync_active_ping_targets
+
+_VRF_NAME_RE = re.compile(r"^[a-zA-Z0-9_\-]+$")
+_ANSI_ESCAPE_RE = re.compile(r"(?:\x1B[@-Z\\-_]|[\x80-\x9A\x9C-\x9F]|(?:\x1B\[|\x9B)[0-?]*[ -/]*[@-~])")
+
+_LOG_TYPE_ALIASES = {
+    "kea_hook": "kea",
+    "tunnel": "mape",
+}
+_LOG_LEVEL_ORDER = {
+    "DEBUG": 1,
+    "INFO": 2,
+    "WARN": 3,
+    "ERROR": 4,
+}
+_LOG_TYPE_LABELS = {
+    "pppoe": "PPPoE",
+    "mape": "MAP-E",
+    "kea": "Kea",
+    "bind": "DNS",
+    "radvd": "RADVD",
+    "chrony": "Chrony",
+    "messages": "System",
+}
 
 
-def _get_app_config():
-    from config import APP_CONFIG  # noqa: PLC0415
-    return APP_CONFIG
+def _parse_vrf_param(query) -> str:
+    """クエリ辞書から安全な VRF デバイス名を抽出する"""
+    vrf = query.get("vrf", [""])[0].strip()
+    if vrf and not _VRF_NAME_RE.match(vrf):
+        return ""
+    return vrf
+
+
+def _parse_int_param(query, key: str, default: int, min_val: int, max_val: int) -> int:
+    """クエリ辞書から整数パラメータを安全に抽出し、指定範囲にクランプする"""
+    raw = query.get(key, [str(default)])[0]
+    try:
+        val = int(raw)
+    except (ValueError, TypeError):
+        val = default
+    return min(max(val, min_val), max_val)
+
+
+def _normalize_log_types(types_param: str):
+    """ログ種別クエリを正規化・重複排除したリストへ変換する"""
+    requested_types = [t.strip().lower() for t in types_param.split(",") if t.strip()]
+    if not requested_types:
+        return ["pppoe"]
+
+    normalized_types = []
+    for t in requested_types:
+        mapped = _LOG_TYPE_ALIASES.get(t, t)
+        if mapped not in normalized_types:
+            normalized_types.append(mapped)
+    return normalized_types
+
+
+def _collect_and_merge_log_entries(normalized_types, lines_cnt: int, level_filter: str):
+    """複数種別のログを並列取得し、日時・レベル付与のうえ時系列ソートして結合する"""
+    min_level_val = _LOG_LEVEL_ORDER.get(level_filter, 2) if level_filter != "ALL" else 0
+
+    results = {}
+    if normalized_types:
+        with ThreadPoolExecutor(max_workers=min(len(normalized_types), 6)) as executor:
+            futures = [
+                executor.submit(lambda lt: (lt, *fetch_logs_by_type(lt, lines_cnt, level_filter)), t)
+                for t in normalized_types
+            ]
+            for f in futures:
+                t, raw_lines, sdesc = f.result()
+                results[t] = (raw_lines, sdesc)
+
+    all_entries = []
+    sources = {}
+    for t in normalized_types:
+        raw_lines, sdesc = results.get(t, ([], "-"))
+        sources[t] = sdesc
+        last_ts = datetime.datetime.now().timestamp() - 86400
+
+        for line in raw_lines:
+            if not line.strip():
+                continue
+            ts, time_str, cleaned_line = parse_line_datetime(line)
+            if ts is not None:
+                last_ts = ts
+            else:
+                last_ts += 0.0001
+                ts = last_ts
+                time_str = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+
+            detected_level = detect_log_level(cleaned_line)
+            entry_level_val = _LOG_LEVEL_ORDER.get(detected_level, 2)
+            if level_filter != "ALL" and entry_level_val < min_level_val:
+                continue
+
+            all_entries.append({
+                "type": t,
+                "label": _LOG_TYPE_LABELS.get(t, t.upper()),
+                "level": detected_level,
+                "ts": ts,
+                "time": time_str,
+                "text": cleaned_line,
+            })
+
+    all_entries.sort(key=lambda x: x["ts"])
+    return all_entries[-lines_cnt:], sources
 
 
 def get_system_vrfs():
@@ -42,8 +152,7 @@ def get_system_vrfs():
                 if dev:
                     vrfs.append(dev)
     try:
-        app_cfg = _get_app_config()
-        for srv in getattr(app_cfg, "pppoe_servers", []):
+        for srv in getattr(APP_CONFIG, "pppoe_servers", []):
             if srv.get("vrf_enabled"):
                 name = srv.get("service_name") or srv.get("ac_name")
                 if name:
@@ -55,19 +164,58 @@ def get_system_vrfs():
     return sorted(list(set(vrfs)))
 
 
-# Section 4: HTTP Request Handling & Dispatch
-# =============================================================================
-
 class DashboardHandler(BaseHTTPRequestHandler):
     """Web ダッシュボードの HTTP リクエスト処理およびルーティングディスパッチャ"""
 
+    _GET_ROUTES = {
+        "/api/clients": "handle_get_clients",
+        "/api/vrfs": "handle_get_vrfs",
+        "/api/ping": "handle_get_ping",
+        "/api/ping/stream": "handle_get_ping_stream",
+        "/api/rustscan/stream": "handle_get_rustscan_stream",
+        "/api/routes": "handle_get_routes",
+        "/api/interfaces": "handle_get_interfaces",
+        "/api/cert/fortigate": "handle_get_cert_fortigate",
+        "/api/logs": "handle_get_logs",
+        "/api/ntp/status": "handle_get_ntp_status",
+        "/api/config": "handle_get_config",
+        "/api/config/template": "handle_get_config_template",
+        "/api/mape-conf-vars": "handle_get_mape_conf_vars",
+    }
+
+    _POST_ROUTES = {
+        "/api/disconnect/pppoe": "handle_post_disconnect_pppoe",
+        "/api/disconnect/mape": "handle_post_disconnect_mape",
+        "/api/reset/mape": "handle_post_reset_mape",
+        "/api/config/stage": "handle_post_config_stage",
+        "/api/config/discard": "handle_post_config_discard",
+        "/api/config/apply": "handle_post_config_apply",
+        "/api/containers/restart": "handle_post_containers_restart",
+    }
+
+    _PAGE_ROUTES = {
+        "/": "index.html",
+        "/index.html": "index.html",
+        "/config": "config.html",
+        "/tools/ping": "tool_ping.html",
+        "/tools/routes": "tool_routes.html",
+        "/tools/interfaces": "tool_interfaces.html",
+        "/tools/logs": "tool_logs.html",
+        "/tools/mape-calc": "tool_mape_calc.html",
+    }
+
+    _MIME_TYPES = {
+        ".css": "text/css",
+        ".js": "application/javascript",
+        ".html": "text/html",
+    }
+
     def log_message(self, format, *args):
         # アクセスログは stderr（WARN/ERR扱い）ではなく stdout（INFO扱い）に出力
-        import sys
-        sys.stdout.write("%s - - [%s] %s\n" %
-                         (self.address_string(),
-                          self.log_date_time_string(),
-                          format % args))
+        sys.stdout.write(
+            "%s - - [%s] %s\n"
+            % (self.address_string(), self.log_date_time_string(), format % args)
+        )
         sys.stdout.flush()
 
     def send_json(self, data, status=200):
@@ -91,10 +239,55 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _begin_sse_response(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+    def _send_sse_event(self, data, event=None):
+        prefix = f"event: {event}\n" if event else ""
+        self.wfile.write(f"{prefix}data: {data}\n\n".encode("utf-8"))
+        self.wfile.flush()
+
+    def _stream_subprocess_sse(self, cmd, line_transform=None):
+        """サブプロセスの標準出力を行単位の SSE イベントとしてストリーミング配信する"""
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+        except Exception as e:
+            self._send_sse_event(str(e), event="error")
+            return
+
+        assert proc.stdout is not None
+        try:
+            for line in iter(proc.stdout.readline, ""):
+                if not line:
+                    break
+                out_line = line_transform(line) if line_transform else line.rstrip()
+                self._send_sse_event(out_line)
+        except (BrokenPipeError, ConnectionResetError):
+            proc.kill()
+            return
+        finally:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                proc.kill()
+
+        self._send_sse_event(proc.returncode, event="done")
+
     # --- GET Handlers ---
 
     def handle_get_clients(self, query):
-        _get_app_config().reload()
+        APP_CONFIG.reload()
         pppoe_list = PPPoECollector.collect()
         mape_list = MAPECollector.collect()
         sync_active_ping_targets(pppoe_list, mape_list)
@@ -105,14 +298,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "summary": {
                 "pppoe_count": len(pppoe_list),
                 "mape_count": len(mape_list),
-                "total_count": len(pppoe_list) + len(mape_list)
+                "total_count": len(pppoe_list) + len(mape_list),
             },
-            "pppoe_servers": _get_app_config().pppoe_servers,
-            "br_info": _get_app_config().br_info,
-            "ipoe_vlans": _get_app_config().ipoe_vlans,
+            "pppoe_servers": APP_CONFIG.pppoe_servers,
+            "br_info": APP_CONFIG.br_info,
+            "ipoe_vlans": APP_CONFIG.ipoe_vlans,
             "pppoe_clients": pppoe_list,
             "mape_clients": mape_list,
-            "containers": get_container_statuses()
+            "containers": get_container_statuses(),
         })
 
     def handle_get_vrfs(self, query):
@@ -120,11 +313,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def handle_get_ping(self, query):
         target = query.get("host", [""])[0].strip()
-        count = int(query.get("count", ["4"])[0])
-        count = min(max(count, 1), 10)
-        vrf = query.get("vrf", [""])[0].strip()
-        if vrf and not re.match(r"^[a-zA-Z0-9_\-]+$", vrf):
-            vrf = ""
+        count = _parse_int_param(query, "count", 4, 1, 10)
+        vrf = _parse_vrf_param(query)
 
         if not target:
             self.send_json({"error": "Host parameter is required"}, 400)
@@ -141,35 +331,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "vrf": vrf or None,
             "returncode": ret,
             "success": ret == 0,
-            "output": out if ret == 0 else (out + "\n" + err)
+            "output": out if ret == 0 else (out + "\n" + err),
         })
 
     def handle_get_ping_stream(self, query):
-        """Ping の出力を Server-Sent Events (SSE) でリアルタイムに返す。
-
-        ping コマンドを subprocess.Popen で起動し、1行出力されるごとに
-        'data: <line>' として即時フラッシュ送信する。最後に returncode を
-        'event: done' として送信してストリームを閉じる。
-        """
-        import subprocess as _sp
-
+        """Ping の出力を Server-Sent Events (SSE) でリアルタイムに返す。"""
         target = query.get("host", [""])[0].strip()
-        count = int(query.get("count", ["4"])[0])
-        count = min(max(count, 1), 10)
-        vrf = query.get("vrf", [""])[0].strip()
-        if vrf and not re.match(r"^[a-zA-Z0-9_\-]+$", vrf):
-            vrf = ""
+        count = _parse_int_param(query, "count", 4, 1, 10)
+        vrf = _parse_vrf_param(query)
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-        self.send_header("Connection", "keep-alive")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
-
+        self._begin_sse_response()
         if not target:
-            self.wfile.write(f"event: error\ndata: Host parameter is required\n\n".encode("utf-8"))
-            self.wfile.flush()
+            self._send_sse_event("Host parameter is required", event="error")
             return
 
         is_v6 = ":" in target
@@ -177,74 +350,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if vrf:
             cmd.extend(["-I", vrf])
         cmd.extend(["-6" if is_v6 else "-4", "-c", str(count), "-W", "1", target])
-
-        try:
-            proc = _sp.Popen(
-                cmd,
-                stdout=_sp.PIPE,
-                stderr=_sp.STDOUT,
-                text=True,
-                bufsize=1,
-            )
-        except Exception as e:
-            self.wfile.write(f"event: error\ndata: {str(e)}\n\n".encode("utf-8"))
-            self.wfile.flush()
-            return
-
-        assert proc.stdout is not None
-        try:
-            for line in iter(proc.stdout.readline, ""):
-                if not line:
-                    break
-                self.wfile.write(f"data: {line.rstrip()}\n\n".encode("utf-8"))
-                self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            # クライアント切断時は読み取りを止める
-            proc.kill()
-            return
-        finally:
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                proc.kill()
-
-        rc = proc.returncode
-        self.wfile.write(f"event: done\ndata: {rc}\n\n".encode("utf-8"))
-        self.wfile.flush()
+        self._stream_subprocess_sse(cmd)
 
     def handle_get_rustscan_stream(self, query):
-        """RustScan による全ポートスキャン出力を Server-Sent Events (SSE) でリアルタイムにストリーミング配信する。
-
-        rustscan コマンドを subprocess.Popen で起動し、1行出力されるごとに
-        'data: <line>' として即時フラッシュ送信する。最後に returncode を
-        'event: done' として送信してストリームを閉じる。
-        """
-        import subprocess as _sp
-        import ipaddress
-
+        """RustScan による全ポートスキャン出力を Server-Sent Events (SSE) でリアルタイム配信する。"""
         target = query.get("host", [""])[0].strip()
-        vrf = query.get("vrf", [""])[0].strip()
-        if vrf and not re.match(r"^[a-zA-Z0-9_\-]+$", vrf):
-            vrf = ""
+        vrf = _parse_vrf_param(query)
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-        self.send_header("Connection", "keep-alive")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
-
+        self._begin_sse_response()
         if not target:
-            self.wfile.write(b"event: error\ndata: Host parameter is required\n\n")
-            self.wfile.flush()
+            self._send_sse_event("Host parameter is required", event="error")
             return
 
         # セキュリティ検証: 有効な IPv4 アドレスのみ許可 (コマンドインジェクション防止)
         try:
             ipaddress.IPv4Address(target)
         except ValueError:
-            self.wfile.write(b"event: error\ndata: Invalid IPv4 address format\n\n")
-            self.wfile.flush()
+            self._send_sse_event("Invalid IPv4 address format", event="error")
             return
 
         cmd = ["sudo"]
@@ -261,49 +383,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "-r", "1-65535",
             "--",
             "-sV",
-            "-Pn"
+            "-Pn",
         ])
-
-        try:
-            proc = _sp.Popen(
-                cmd,
-                stdout=_sp.PIPE,
-                stderr=_sp.STDOUT,
-                text=True,
-                bufsize=1,
-            )
-        except Exception as e:
-            self.wfile.write(f"event: error\ndata: {str(e)}\n\n".encode("utf-8"))
-            self.wfile.flush()
-            return
-
-        ansi_re = re.compile(r'(?:\x1B[@-Z\\-_]|[\x80-\x9A\x9C-\x9F]|(?:\x1B\[|\x9B)[0-?]*[ -/]*[@-~])')
-        assert proc.stdout is not None
-        try:
-            for line in iter(proc.stdout.readline, ""):
-                if not line:
-                    break
-                clean_line = ansi_re.sub('', line).rstrip()
-                self.wfile.write(f"data: {clean_line}\n\n".encode("utf-8"))
-                self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            proc.kill()
-            return
-        finally:
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                proc.kill()
-
-        rc = proc.returncode
-        self.wfile.write(f"event: done\ndata: {rc}\n\n".encode("utf-8"))
-        self.wfile.flush()
+        self._stream_subprocess_sse(cmd, line_transform=lambda l: _ANSI_ESCAPE_RE.sub("", l).rstrip())
 
     def handle_get_routes(self, query):
-        vrf = query.get("vrf", [""])[0].strip()
-        if vrf and not re.match(r"^[a-zA-Z0-9_\-]+$", vrf):
-            vrf = ""
-
+        vrf = _parse_vrf_param(query)
         vrfs = get_system_vrfs()
 
         if vrf:
@@ -331,7 +416,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "vrf": vrf or "default",
             "vrfs": vrfs,
             "ipv4_routes": out4.strip().splitlines() if ret4 == 0 else [],
-            "ipv6_routes": collapsed_v6
+            "ipv6_routes": collapsed_v6,
         })
 
     def handle_get_interfaces(self, query):
@@ -371,11 +456,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 parts = line.split(None, 6)
                 if len(parts) >= 7:
                     ms = parts[0]
-                    mode_char = ms[0] if len(ms) > 0 else "^"
-                    state_char = ms[1] if len(ms) > 1 else "?"
                     sources_data.append({
-                        "mode": mode_char,
-                        "state": state_char,
+                        "mode": ms[0] if len(ms) > 0 else "^",
+                        "state": ms[1] if len(ms) > 1 else "?",
                         "name": parts[1],
                         "stratum": parts[2],
                         "poll": parts[3],
@@ -397,7 +480,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         cert_paths = [
             os.path.join(WORKSPACE_DIR, "mape-provisioning-server", "server.crt"),
             "/usr/local/bin/server.crt",
-            "./mape-provisioning-server/server.crt"
+            "./mape-provisioning-server/server.crt",
         ]
         cert_content = ""
         for cp in cert_paths:
@@ -427,112 +510,21 @@ diagnose test application vned 99"""
             "cert_found": bool(cert_content),
             "cert_content": cert_content,
             "import_command": fg_cmd,
-            "refresh_command": fg_refresh_cmd
+            "refresh_command": fg_refresh_cmd,
         })
 
     def handle_get_logs(self, query):
-        # 複数指定 types (例: types=pppoe,kea,mape) または 単一指定 type を受け付け
         types_param = query.get("types", query.get("type", ["pppoe"]))[0]
-        requested_types = [t.strip().lower() for t in types_param.split(",") if t.strip()]
-        if not requested_types:
-            requested_types = ["pppoe"]
-
-        # 旧キーの統合互換
-        normalized_types = []
-        for t in requested_types:
-            if t == "kea_hook":
-                if "kea" not in normalized_types:
-                    normalized_types.append("kea")
-            elif t == "tunnel":
-                if "mape" not in normalized_types:
-                    normalized_types.append("mape")
-            elif t in ["pppoe", "mape", "kea", "bind", "radvd", "chrony", "messages"]:
-                if t not in normalized_types:
-                    normalized_types.append(t)
-            else:
-                if t not in normalized_types:
-                    normalized_types.append(t)
-
-        lines_cnt = int(query.get("lines", ["200"])[0])
-        lines_cnt = min(max(lines_cnt, 10), 1000)
+        normalized_types = _normalize_log_types(types_param)
+        lines_cnt = _parse_int_param(query, "lines", 200, 10, 1000)
 
         level_filter = query.get("level", ["INFO"])[0].upper()
         if level_filter not in ("ALL", "DEBUG", "INFO", "WARN", "ERROR"):
             level_filter = "INFO"
 
-        level_order = {
-            "DEBUG": 1,
-            "INFO": 2,
-            "WARN": 3,
-            "ERROR": 4
-        }
-        min_level_val = level_order.get(level_filter, 2) if level_filter != "ALL" else 0
-
-        type_labels = {
-            "pppoe": "PPPoE",
-            "mape": "MAP-E",
-            "kea": "Kea",
-            "bind": "DNS",
-            "radvd": "RADVD",
-            "chrony": "Chrony",
-            "messages": "System"
-        }
-
-        all_entries = []
-        sources = {}
-
-        def fetch_single_type(t):
-            raw_lines, sdesc = fetch_logs_by_type(t, lines_cnt, level_filter)
-            return t, raw_lines, sdesc
-
-        results = {}
-        if normalized_types:
-            with ThreadPoolExecutor(max_workers=min(len(normalized_types), 6)) as executor:
-                futures = [executor.submit(fetch_single_type, t) for t in normalized_types]
-                for f in futures:
-                    t, raw_lines, sdesc = f.result()
-                    results[t] = (raw_lines, sdesc)
-
-        for t in normalized_types:
-            raw_lines, sdesc = results.get(t, ([], "-"))
-            sources[t] = sdesc
-            last_ts = datetime.datetime.now().timestamp() - 86400
-
-            for line in raw_lines:
-                if not line.strip():
-                    continue
-                ts, time_str, cleaned_line = parse_line_datetime(line)
-                if ts is not None:
-                    last_ts = ts
-                else:
-                    last_ts += 0.0001
-                    ts = last_ts
-                    time_str = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
-
-                detected_level = detect_log_level(cleaned_line)
-                entry_level_val = level_order.get(detected_level, 2)
-                if level_filter != "ALL" and entry_level_val < min_level_val:
-                    continue
-
-                all_entries.append({
-                    "type": t,
-                    "label": type_labels.get(t, t.upper()),
-                    "level": detected_level,
-                    "ts": ts,
-                    "time": time_str,
-                    "text": cleaned_line
-                })
-
-        # 全ログを時系列（ts昇順）でソート
-        all_entries.sort(key=lambda x: x["ts"])
-        merged_entries = all_entries[-lines_cnt:]
-
-        # 互換テキスト形式
-        plain_lines = [
-            f"[{e['label']}] {e['time']} | {e['text']}" for e in merged_entries
-        ]
-
-        source_desc_summary = " / ".join([f"{type_labels.get(k, k)}: {v}" for k, v in sources.items()])
+        merged_entries, sources = _collect_and_merge_log_entries(normalized_types, lines_cnt, level_filter)
+        plain_lines = [f"[{e['label']}] {e['time']} | {e['text']}" for e in merged_entries]
+        source_desc_summary = " / ".join(f"{_LOG_TYPE_LABELS.get(k, k)}: {v}" for k, v in sources.items())
 
         self.send_json({
             "types": normalized_types,
@@ -540,7 +532,7 @@ diagnose test application vned 99"""
             "file": source_desc_summary,
             "sources": sources,
             "entries": merged_entries,
-            "lines": plain_lines
+            "lines": plain_lines,
         })
 
     def handle_get_config(self, query):
@@ -550,7 +542,7 @@ diagnose test application vned 99"""
         self.send_json({
             "live": live,
             "staging": staging,
-            "has_pending_changes": has_pending
+            "has_pending_changes": has_pending,
         })
 
     def handle_get_config_template(self, query):
@@ -561,60 +553,43 @@ diagnose test application vned 99"""
     def handle_get_mape_conf_vars(self, query):
         """map-e.conf から MAP-E 計算に必要な変数をJSONで返す"""
         live = ConfigManager.get_live_config()
-        ll = live.get("low_layer", {})
-        ipoe = live.get("ipoe_common", {})
-        slaac = live.get("slaac", {})
-        dhcp_pd = live.get("dhcp_pd", {})
-        hgw = live.get("hgw", {})
+        sections = [
+            live.get(sec, {})
+            for sec in ("low_layer", "ipoe_common", "slaac", "dhcp_pd", "hgw")
+        ]
 
         def _g(key, default=""):
-            for d in [ll, ipoe, slaac, dhcp_pd, hgw]:
+            for d in sections:
                 if key in d and str(d[key]).strip():
                     return str(d[key]).strip()
             return default
 
         base_subnet = _g("BASE_SUBNET", "2400:4150")
         br_prefix_raw = _g("BR_PREFIX", f"{base_subnet}:3620")
-        # ${BASE_SUBNET} 参照を展開
         br_prefix = br_prefix_raw.replace("${BASE_SUBNET}", base_subnet)
         br_ipv4_addr = _g("BR_IPV4_ADDR", "100.127.255.255")
-        br_ipv4_pool = _g("BR_IPV4_POOL", "10.218.0.0/16")
-        slaac_br_base = _g("SLAAC_BR_BASE", "1000")
-        slaac_fix_br_prefix = _g("SLAAC_FIX_BR_PREFIX", "3000")
-        pd_pool = _g("PD_POOL", "2000")
-        pd_fix_pool = _g("PD_FIX_POOL", "4000")
-        hgw_br_base = _g("HGW_BR_BASE", "5000")
-        hgw_fix_br_base = _g("HGW_FIX_BR_BASE", "6000")
         slaac_dyn_vlans = _g("SLAAC_DYN_VLANS", "")
         pd_dyn_vlans = _g("PD_DYN_VLANS", "")
-        slaac_fix_vlans = _g("SLAAC_FIX_VLANS", "")
-        pd_fix_vlans = _g("PD_FIX_VLANS", "")
         hgw_vlans = _g("HGW_VLANS", "")
-        hgw_fix_vlans = _g("HGW_FIX_VLANS", "")
 
-        # MapeCommon.pm 準拠の BR IPv6 計算
         br_ipv6 = calc_br_ipv6(br_prefix, br_ipv4_addr)
 
-        # map-e-static-ip.conf から登録済みエントリを読み込む
+        dyn_vlans = set(slaac_dyn_vlans.split() + pd_dyn_vlans.split() + hgw_vlans.split())
         static_entries = []
-        for try_path in [
+        for try_path in (
             os.path.join(WORKSPACE_DIR, "map-e-static-ip.conf"),
             "/etc/map-e-static-ip.conf",
-        ]:
+        ):
             if os.path.exists(try_path):
                 try:
-                    with open(try_path, "r", encoding="utf-8", errors="ignore") as f:
-                        for line in f:
-                            line = line.strip()
-                            if not line or line.startswith("#"):
-                                continue
-                            parts = [p.strip() for p in line.split(",")]
-                            if len(parts) >= 2:
-                                static_entries.append({
-                                    "key": parts[0],
-                                    "ipv4": parts[1],
-                                    "note": parts[2] if len(parts) > 2 else ""
-                                })
+                    for entry in parse_static_ips(try_path):
+                        vlan_key = entry["vlan"]
+                        ipv4_val = "" if vlan_key in dyn_vlans else entry["ip"]
+                        static_entries.append({
+                            "key": vlan_key,
+                            "ipv4": ipv4_val,
+                            "note": entry["note"],
+                        })
                     break
                 except Exception:
                     pass
@@ -623,20 +598,20 @@ diagnose test application vned 99"""
             "BASE_SUBNET": base_subnet,
             "BR_PREFIX": br_prefix,
             "BR_IPV4_ADDR": br_ipv4_addr,
-            "BR_IPV4_POOL": br_ipv4_pool,
+            "BR_IPV4_POOL": _g("BR_IPV4_POOL", "10.218.0.0/16"),
             "BR_IPV6": br_ipv6,
-            "SLAAC_BR_BASE": slaac_br_base,
-            "SLAAC_FIX_BR_PREFIX": slaac_fix_br_prefix,
-            "PD_POOL": pd_pool,
-            "PD_FIX_POOL": pd_fix_pool,
-            "HGW_BR_BASE": hgw_br_base,
-            "HGW_FIX_BR_BASE": hgw_fix_br_base,
+            "SLAAC_BR_BASE": _g("SLAAC_BR_BASE", "1000"),
+            "SLAAC_FIX_BR_PREFIX": _g("SLAAC_FIX_BR_PREFIX", "3000"),
+            "PD_POOL": _g("PD_POOL", "2000"),
+            "PD_FIX_POOL": _g("PD_FIX_POOL", "4000"),
+            "HGW_BR_BASE": _g("HGW_BR_BASE", "5000"),
+            "HGW_FIX_BR_BASE": _g("HGW_FIX_BR_BASE", "6000"),
             "SLAAC_DYN_VLANS": slaac_dyn_vlans,
             "PD_DYN_VLANS": pd_dyn_vlans,
-            "SLAAC_FIX_VLANS": slaac_fix_vlans,
-            "PD_FIX_VLANS": pd_fix_vlans,
+            "SLAAC_FIX_VLANS": _g("SLAAC_FIX_VLANS", ""),
+            "PD_FIX_VLANS": _g("PD_FIX_VLANS", ""),
             "HGW_VLANS": hgw_vlans,
-            "HGW_FIX_VLANS": hgw_fix_vlans,
+            "HGW_FIX_VLANS": _g("HGW_FIX_VLANS", ""),
             "static_entries": static_entries,
         })
 
@@ -645,52 +620,26 @@ diagnose test application vned 99"""
         path = parsed.path
         query = parse_qs(parsed.query)
 
-        # GET API ルーティングテーブル
-        get_routes = {
-            "/api/clients": self.handle_get_clients,
-            "/api/vrfs": self.handle_get_vrfs,
-            "/api/ping": self.handle_get_ping,
-            "/api/ping/stream": self.handle_get_ping_stream,
-            "/api/rustscan/stream": self.handle_get_rustscan_stream,
-            "/api/routes": self.handle_get_routes,
-            "/api/interfaces": self.handle_get_interfaces,
-            "/api/cert/fortigate": self.handle_get_cert_fortigate,
-            "/api/logs": self.handle_get_logs,
-            "/api/ntp/status": self.handle_get_ntp_status,
-            "/api/config": self.handle_get_config,
-            "/api/config/template": self.handle_get_config_template,
-            "/api/mape-conf-vars": self.handle_get_mape_conf_vars,
-        }
-
-        if path in get_routes:
-            get_routes[path](query)
+        handler_name = self._GET_ROUTES.get(path)
+        if handler_name:
+            getattr(self, handler_name)(query)
             return
 
-        # 静的 HTML ページ
-        page_routes = {
-            "/": "index.html",
-            "/index.html": "index.html",
-            "/config": "config.html",
-            "/tools/ping": "tool_ping.html",
-            "/tools/routes": "tool_routes.html",
-            "/tools/interfaces": "tool_interfaces.html",
-            "/tools/logs": "tool_logs.html",
-            "/tools/mape-calc": "tool_mape_calc.html",
-        }
-        if path in page_routes:
-            self.send_file(os.path.join(STATIC_DIR, page_routes[path]))
+        if path in self._PAGE_ROUTES:
+            self.send_file(os.path.join(STATIC_DIR, self._PAGE_ROUTES[path]))
             return
 
         # 静的アセット配信
-        static_target = os.path.normpath(os.path.join(STATIC_DIR, path.lstrip("/")))
-        if static_target.startswith(STATIC_DIR) and os.path.isfile(static_target):
-            mime = "text/plain"
-            if static_target.endswith(".css"):
-                mime = "text/css"
-            elif static_target.endswith(".js"):
-                mime = "application/javascript"
-            elif static_target.endswith(".html"):
-                mime = "text/html"
+        static_root = os.path.abspath(STATIC_DIR)
+        static_target = os.path.abspath(os.path.normpath(os.path.join(static_root, path.lstrip("/"))))
+        try:
+            in_static_dir = os.path.commonpath([static_root, static_target]) == static_root
+        except ValueError:
+            in_static_dir = False
+
+        if in_static_dir and os.path.isfile(static_target):
+            _, ext = os.path.splitext(static_target)
+            mime = self._MIME_TYPES.get(ext, "text/plain")
             self.send_file(static_target, mime)
             return
 
@@ -714,7 +663,7 @@ diagnose test application vned 99"""
 
             self.send_json({
                 "success": True,
-                "message": f"PPPoE session {ifname} (PID {pid}) disconnected."
+                "message": f"PPPoE session {ifname} (PID {pid}) disconnected.",
             })
         except Exception as e:
             self.send_json({"error": str(e)}, 500)
@@ -737,23 +686,21 @@ diagnose test application vned 99"""
             del_count = delete_dynamic_mape_routes(ipv4)
             results.append(f"Route del {ipv4}: deleted {del_count} dynamic entries")
 
-        # 3. NDP キャッシュ削除 & 事前登録ルート整合 (CE 再接続時に Option 94 / キャッシュのみで即開通できるよう維持)
+        # 3. NDP キャッシュ削除 & 事前登録ルート整合
         if ce_ipv6 and ce_ipv6 != "-":
             ret, _, _ = run_cmd(["ip", "-6", "neigh", "flush", "to", ce_ipv6], privileged=True)
             results.append(f"NDP flush {ce_ipv6}: code {ret}")
-        from config import run_mape_tunnel_sync  # noqa: PLC0415
         run_mape_tunnel_sync(WORKSPACE_DIR)
 
         self.send_json({
             "success": True,
-            "message": f"MAP-E client disconnected: {', '.join(results)}"
+            "message": f"MAP-E client disconnected: {', '.join(results)}",
         })
 
     def handle_post_reset_mape(self, body):
         """機器入れ替え等のトラブル復旧用: 全 Kea リース・PD静的ルート・動的トンネルルート・NDPキャッシュを一括リセットする"""
         del_leases = 0
         del_pd_routes = 0
-        del_tun_routes = 0
         del_neigh = 0
 
         # 1. Kea DHCPv6 の全アクティブリースを削除
@@ -766,7 +713,7 @@ diagnose test application vned 99"""
                     continue
                 d_resp = KeaClient.send_cmd({
                     "command": "lease6-del",
-                    "arguments": {"ip-address": addr, "type": ltype}
+                    "arguments": {"ip-address": addr, "type": ltype},
                 })
                 if d_resp.get("result") == 0:
                     del_leases += 1
@@ -803,7 +750,6 @@ diagnose test application vned 99"""
                         del_neigh += 1
 
         # 5. 事前登録ルート (proto 250) を再同期
-        from config import run_mape_tunnel_sync  # noqa: PLC0415
         run_mape_tunnel_sync(WORKSPACE_DIR)
 
         self.send_json({
@@ -821,7 +767,7 @@ diagnose test application vned 99"""
         self.send_json({
             "success": success,
             "has_pending_changes": ConfigManager.has_pending_changes(),
-            "errors": errors
+            "errors": errors,
         })
 
     def handle_post_config_discard(self, body):
@@ -830,7 +776,7 @@ diagnose test application vned 99"""
         self.send_json({
             "success": success,
             "has_pending_changes": False,
-            "config": live
+            "config": live,
         })
 
     def handle_post_config_apply(self, body):
@@ -853,21 +799,9 @@ diagnose test application vned 99"""
         except Exception:
             body = {}
 
-        post_routes = {
-            "/api/disconnect/pppoe": self.handle_post_disconnect_pppoe,
-            "/api/disconnect/mape": self.handle_post_disconnect_mape,
-            "/api/reset/mape": self.handle_post_reset_mape,
-            "/api/config/stage": self.handle_post_config_stage,
-            "/api/config/discard": self.handle_post_config_discard,
-            "/api/config/apply": self.handle_post_config_apply,
-            "/api/containers/restart": self.handle_post_containers_restart,
-        }
-
-        if path in post_routes:
-            post_routes[path](body)
+        handler_name = self._POST_ROUTES.get(path)
+        if handler_name:
+            getattr(self, handler_name)(body)
             return
 
         self.send_error(404, "Action Not Found")
-
-
-# =============================================================================

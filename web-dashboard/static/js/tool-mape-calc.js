@@ -208,6 +208,7 @@ function renderVlanChips() {
   vlans.forEach((vlan, idx) => {
     const chip = document.createElement("button");
     chip.type = "button";
+    chip.dataset.vlan = vlan;
     chip.className = "chip" + (currentVal === vlan ? " active" : "");
     chip.textContent = `VLAN ${vlan}`;
     chip.onclick = () => {
@@ -241,6 +242,9 @@ function renderMacChips() {
     chip.title = `VLAN: ${entry.key}, IP: ${entry.ipv4} ${entry.note || ""}`;
     chip.onclick = () => {
       document.getElementById("vlanInput").value = entry.key;
+      document.querySelectorAll("#vlanChips .chip").forEach((c) => {
+        c.classList.toggle("active", c.dataset.vlan === String(entry.key));
+      });
       if (entry.ipv4 && document.getElementById("staticIpInput")) {
         document.getElementById("staticIpInput").value = entry.ipv4;
       }

@@ -1,0 +1,348 @@
+# =============================================================================
+# NEC IX2215 設定例: OCN MAP-E (DHCPv6-PD 固定IP / VLAN33)
+#   機種: NEC IX2215 Software Version 10.11.17
+#   構成: GigaEthernet0.0 = WAN (DHCPv6-PD / MAP-E), GigaEthernet1.0/2.0 = LAN
+# =============================================================================
+
+# --- 1. 基本・ロギング設定 ---
+hostname ix-PD-static
+timezone +09 00
+terminal default-length 0
+terminal default-width 512
+!
+logging buffered 8388608
+logging subsystem all warn
+logging subsystem dh6 debug
+logging subsystem mape debug
+logging timestamp datetime
+
+# --- 2. NTP (時刻同期) 設定 ---
+ntp ip enable
+ntp ipv6 enable
+ntp server dhcpv6
+
+# --- 3. キャッシュ ---
+ip ufs-cache max-entries 20000
+ip ufs-cache enable
+!
+ipv6 ufs-cache max-entries 10000
+ipv6 ufs-cache enable
+
+# --- 4. WAN 設定 ---
+ipv6 dhcp enable
+!
+ipv6 dhcp client-profile dhcpv6-cl
+  option-request dns-servers
+  option-request domain-search-list
+  option-request ntp-servers
+  ia-pd subscriber GigaEthernet1.0 ::/64 eui-64
+  ia-pd subscriber GigaEthernet2.0 0:0:0:9::/64 eui-64
+!
+interface GigaEthernet0.0
+  no ip address
+  ipv6 enable
+  ipv6 dhcp client dhcpv6-cl
+  no shutdown
+!
+
+# --- 5. LAN 設定 ---
+ipv6 dhcp server-profile dhcpv6-sv10
+  dns-server dhcp
+!
+ipv6 dhcp server-profile dhcpv6-sv20
+  dns-server dhcp
+!
+interface GigaEthernet1.0
+  description // LAN10
+  no ip address
+  ipv6 enable
+  ipv6 dhcp server dhcpv6-sv10
+  ipv6 nd ra enable
+  ipv6 nd ra other-config-flag
+  no shutdown
+!
+interface GigaEthernet2.0
+  description // LAN20
+  ip address 192.168.50.1/24
+  ipv6 enable
+  ipv6 dhcp server dhcpv6-sv20
+  ipv6 nd ra enable
+  ipv6 nd ra other-config-flag
+  no shutdown
+
+# --- 6. MAP-E トンネル設定 (Tunnel0.0) ---
+interface Tunnel0.0
+  tunnel mode map-e ocn-fixed
+  ip address map-e
+  ip tcp adjust-mss auto
+  ip napt enable
+  ip napt hairpinning
+  ip napt static Tunnel0.0 1
+  no shutdown
+!
+ip route default Tunnel0.0
+!
+
+# =============================================================================
+# 運用メモ: 再接続手順
+# =============================================================================
+clear map-e status
+
+
+# =============================================================================
+# 動作確認コマンドと実行ログ (2026/12/03)
+# =============================================================================
+
+# [1] DHCPv6-PD クライアント状態確認 (プレフィックス / DNS / NTP / Domain Search の取得)
+#   - Solicit-advertise / Request-reply の送受信が成功していること
+#   - IA Prefix (2400:4150:4033::/56) および DNS / NTP / Domain Search が取得できていること
+#   - Subscribers (GigaEthernet1.0 / GigaEthernet2.0) に /64 プレフィックスが割り当てられていること
+
+ix-PD-static(config)# show ipv6 dhcp client
+DHCPv6 client is enabled
+  System DUID 00:03:00:01:00:60:b9:aa:e5:86
+  Statistics:
+    Solicit-advertise(reply):
+      1 send, 22 seconds ago
+      1 receive, 0 drops, 22 seconds ago
+    Request-reply:
+      1 send, 21 seconds ago
+      1 receive, 0 drops, 21 seconds ago
+Interface GigaEthernet0.0 is active
+  Server address fe80::526b:8dff:feb7:b618
+  Server identifier 00:01:00:01:32:4f:c0:28:50:6b:8d:d4:ac:f5
+  Uptime 0:00:24
+  Prefix Delegation:
+    T1 is 900, T2 is 1440, renew 878 seconds
+  IA Prefix:
+    2400:4150:4033::/56 vltime 1800 pltime 1500, expire 1778 seconds
+  DNS Servers:
+    2400:4150:9999::53
+  NTP Servers:
+    2400:4150:9999::123
+  Domain Search List:
+    map.ocn.ad.jp
+  Subscribers:
+    GigaEthernet1.0 is up
+      2400:4150:4033:0:260:b9ff:feaa:e546/64
+    GigaEthernet2.0 is up
+      2400:4150:4033:9:260:b9ff:feaa:e5c6/64
+  Statistics:
+    Solicit-advertise(reply):
+      1 send, 23 seconds ago
+      1 receive, 0 drops, 23 seconds ago
+    Request-reply:
+      1 send, 22 seconds ago
+      1 receive, 0 drops, 22 seconds ago
+
+# [2] MAP-E トンネル接続状態の確認
+#   - Vendor Name が OCN(Fixed)、Status が active であること
+#   - CE IPv4 address (91.91.91.91/32) と CE IPv6 address (2400:4150:4033:0:5b:5b5b:5b00:0/64) が表示されること
+#   - 固定IP のため全ポート利用可能 (NAPT ポート制限なし)、Request statistics が 1 success であること
+
+ix-PD-static(config)# show map-e status
+Tunnel interface: Tunnel0.0
+  Vendor Name: OCN(Fixed)
+  Status: active
+  Transport information:
+    CE IPv4 address is 91.91.91.91/32
+    CE IPv6 address is 2400:4150:4033:0:5b:5b5b:5b00:0/64
+  Request statistics:
+    Last Request: 2026/12/03 19:21:00
+    Last Update : 2026/12/03 19:21:00
+    1 request, 1 success, 0 failure
+
+# [3] 疎通確認 (BR 宛 IPv4 ping / DNS サーバー宛 IPv6 ping6)
+#   - IPv4 (100.127.255.255): LAN (192.168.50.1) を始点として MAP-E トンネル経由で到達すること
+#                             到達できれば NAT もできている
+#   - IPv6 (2400:4150:9999::53): LAN から DNS サーバーへ IPv6 で到達すること
+
+ix-PD-static(config)# ping 100.127.255.255 source 192.168.50.1
+PING 192.168.50.1 > 100.127.255.255 56 data bytes
+64 bytes from 100.127.255.255: icmp_seq=0 ttl=64 time=0.379 ms
+64 bytes from 100.127.255.255: icmp_seq=1 ttl=64 time=0.260 ms
+64 bytes from 100.127.255.255: icmp_seq=2 ttl=64 time=0.204 ms
+
+--- 100.127.255.255 ping statistics ---
+3 packets transmitted, 3 packets received, 0% packet loss
+round-trip (ms)  min/avg/max = 0.204/0.281/0.379
+ix-PD-static(config)#
+
+ix-PD-static(config)# ping6 2400:4150:9999::53 source 2400:4150:4033:9:260:b9ff:feaa:e5c6
+PING 2400:4150:4033:9:260:b9ff:feaa:e5c6 > 2400:4150:9999::53 56 data bytes
+64 bytes from 2400:4150:9999::53 icmp_seq=0 hlim=64 time=0.279 ms
+64 bytes from 2400:4150:9999::53 icmp_seq=1 hlim=64 time=0.163 ms
+64 bytes from 2400:4150:9999::53 icmp_seq=2 hlim=64 time=0.224 ms
+
+--- 2400:4150:9999::53 ping statistics ---
+3 packets transmitted, 3 packets received, 0% packet loss
+round-trip (ms)  min/avg/max = 0.163/0.222/0.279
+ix-PD-static(config)#
+
+# [4] ルーティングテーブル確認 (IPv4 / IPv6)
+#   - IPv4: 0.0.0.0/0 および CE IPv4 (91.91.91.91/32) が Tunnel0.0、192.168.50.0/24 が GigaEthernet2.0 向きであること
+#   - IPv6: ::/0 が DHCPv6-PD 経由で BR (fe80::526b:8dff:feb7:b618 / GigaEthernet0.0) 向き、
+#           2400:4150:4033::/56 が Null0.0、:0::/64 が GigaEthernet1.0、:9::/64 が GigaEthernet2.0 向きであること
+
+ix-PD-static(config)# show ip route
+IP Routing Table - 3 entries, 1 hidden, 2044 frees
+Entries: 1 Connected, 2 Static, 0 RIP, 0 OSPF, 0 BGP
+Codes: C - Connected, S - Static, R - RIP, O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2, B - BGP
+       * - Candidate default, s - Summary
+Timers: Age
+S*   0.0.0.0/0 [1/1] is directly connected, Tunnel0.0, 0:01:30
+     91.0.0.0/8 is subnetted, 1 subnets
+S      91.91.91.91/32 [1/1] is directly connected, Tunnel0.0, 0:01:30
+C    192.168.50.0/24 [0/0] is directly connected, GigaEthernet2.0, 0:01:34
+
+ix-PD-static(config)# show ipv6 route
+IPv6 Routing Table - 11 entries, unlimited
+Codes: C - Connected, L - Local, S - Static
+       R - RIPng, O - OSPF, IA - OSPF inter area
+       E1 - OSPF external type 1, E2 - OSPF external type 2, B - BGP
+       s - Summary
+Timers: Uptime/Age
+S      ::/0 orphan [255/1]
+         via fe80::526b:8dff:feb7:b618, GigaEthernet0.0, 0:01:35/0:00:00
+S      2400:4150:4033::/56 global [255/1]
+         via ::, Null0.0, 0:01:35/0:00:00
+C      2400:4150:4033::/64 global [0/1]
+         via ::, GigaEthernet1.0, 0:01:33/0:00:00
+         via ::, GigaEthernet1.0, 0:01:34/0:00:00
+L      2400:4150:4033::/128 global [0/1]
+         via ::, GigaEthernet1.0, 0:01:35/0:00:00
+         via ::, GigaEthernet0.0, 0:01:35/0:00:00
+L      2400:4150:4033:0:5b:5b5b:5b00:0/128 global [0/1]
+         via ::, GigaEthernet1.0, 0:01:34/0:00:00
+L      2400:4150:4033:0:260:b9ff:feaa:e546/128 global [0/1]
+         via ::, GigaEthernet1.0, 0:01:35/0:00:00
+C      2400:4150:4033:9::/64 global [0/1]
+         via ::, GigaEthernet2.0, 0:01:35/0:00:00
+L      2400:4150:4033:9::/128 global [0/1]
+         via ::, GigaEthernet2.0, 0:01:36/0:00:00
+L      2400:4150:4033:9:260:b9ff:feaa:e5c6/128 global [0/1]
+         via ::, GigaEthernet2.0, 0:01:35/0:00:00
+
+# [5] 各インターフェースの IPv4 / IPv6 アドレス・NDP 近隣キャッシュ確認
+#   - Tunnel0.0 に MAP-E 固定 IPv4 (91.91.91.91/32) が付与されていること
+#   - GigaEthernet1.0 に PD アドレス (::260:b9ff:feaa:e546) と MAP-E 用アドレス (::5b:5b5b:5b00:0)、
+#     GigaEthernet2.0 に :9::/64 のアドレス (::260:b9ff:feaa:e5c6) が付与されていること
+#   - BR のリンクローカルアドレスが router として REACHABLE になっていること
+
+ix-PD-static(config)# show ip address
+Interface GigaEthernet2.0 is up, line protocol is up
+  Internet address is 192.168.50.1/24
+  Broadcast address is 255.255.255.255
+  Address determined by config
+Interface Null0.0 is up, line protocol is up
+  Interface is unnumbered.
+Interface Tunnel0.0 is up, line protocol is up
+  Internet address is 91.91.91.91/32
+  Broadcast address is 255.255.255.255
+  Address determined by MAP-E
+
+ix-PD-static(config)# show ipv6 address
+Interface GigaEthernet0.0 is up, line protocol is up
+  Global address(es):
+    2400:4150:4033:: prefixlen 56 anycast
+  Link-local address(es):
+    fe80::260:b9ff:feaa:e586 prefixlen 64
+    fe80:: prefixlen 64 anycast
+  Multicast address(es):
+    ff02::1
+    ff02::2
+    ff02::1:2
+    ff02::1:ff00:0
+    ff02::1:ffaa:e586
+Interface GigaEthernet1.0 is up, line protocol is up
+  Global address(es):
+    2400:4150:4033:0:5b:5b5b:5b00:0 prefixlen 64
+    2400:4150:4033:0:260:b9ff:feaa:e546 prefixlen 64
+      Valid lifetime 1684, preferred lifetime 1384
+    2400:4150:4033:: prefixlen 64 anycast
+  Link-local address(es):
+    fe80::260:b9ff:feaa:e546 prefixlen 64
+    fe80:: prefixlen 64 anycast
+  Multicast address(es):
+    ff02::1
+    ff02::2
+    ff02::1:2
+    ff02::1:ff00:0
+    ff02::1:ffaa:e546
+Interface GigaEthernet2.0 is up, line protocol is up
+  Global address(es):
+    2400:4150:4033:9:260:b9ff:feaa:e5c6 prefixlen 64
+      Valid lifetime 1684, preferred lifetime 1384
+    2400:4150:4033:9:: prefixlen 64 anycast
+  Link-local address(es):
+    fe80::260:b9ff:feaa:e5c6 prefixlen 64
+    fe80:: prefixlen 64 anycast
+  Multicast address(es):
+    ff02::1
+    ff02::2
+    ff02::1:2
+    ff02::1:ff00:0
+    ff02::1:ffaa:e5c6
+#   (※ Loopback / Null は省略)
+
+ix-PD-static(config)# show ipv6 neighbors
+Neighbor cache - 1 dynamic, 1023 free, 0 static
+Interface GigaEthernet0.0 is up, line protocol is up
+  Neighbor fe80::526b:8dff:feb7:b618 (router)
+    REACHABLE, linklayer 50:6b:8d:b7:b6:18, uptime 0:00:11, age 0:02:04
+
+# [6] WAN DHCPv6-PD 取得・MAP-E / DDNS 更新ログ確認
+#   - DHCPv6-PD 取得後、Tunnel0.0 の MAP-E ルール取得・固定 IPv4 割当・DDNS 更新 (IX-PD.v4.my.home) が完了し active になること
+#
+# logging subsystem mape debug 設定を入れておくと、MAP-E で割り当てられた IPv4 アドレスがログに載る
+
+
+ix-PD-static(config)# show logging
+Buffer logging enabled, 8388608 bytes, type cyclic
+  56 messages (1-56), 4780 bytes logged, 0 messages dropped
+
+Log Buffer (1-56):
+...
+2026/12/03 19:20:58  DH6.052: Send Solicit fe80::260:b9ff:feaa:e586 > ff02::1:2, id 0xe451a9, GigaEthernet0.0
+2026/12/03 19:20:58  DH6.051: Receive Advertise fe80::526b:8dff:feb7:b618 > fe80::260:b9ff:feaa:e586, id 0xe451a9, GigaEthernet0.0
+2026/12/03 19:20:59  DH6.052: Send Request fe80::260:b9ff:feaa:e586 > ff02::1:2, id 0x90878a, GigaEthernet0.0
+2026/12/03 19:20:59  DH6.051: Receive Reply fe80::526b:8dff:feb7:b618 > fe80::260:b9ff:feaa:e586, id 0x90878a, GigaEthernet0.0
+2026/12/03 19:20:59  DH6.062: Add subnet router anycast address 2400:4150:4033::/56, GigaEthernet0.0
+2026/12/03 19:20:59  DH6.055: Add null route 2400:4150:4033::/56
+2026/12/03 19:20:59  DH6.059: Add address 2400:4150:4033:0:260:b9ff:feaa:e546/64 vltime 1799 pltime 1499, GigaEthernet1.0
+2026/12/03 19:20:59  DH6.059: Add address 2400:4150:4033:9:260:b9ff:feaa:e5c6/64 vltime 1799 pltime 1499, GigaEthernet2.0
+2026/12/03 19:20:59  DH6.053: Add default route fe80::526b:8dff:feb7:b618, GigaEthernet0.0
+2026/12/03 19:20:59  DH6.107: Change client neighbor fe80::526b:8dff:feb7:b618, GigaEthernet0.0
+2026/12/03 19:21:00 MAPE.020: Canceled MAP-E request timer, interface Tunnel0.0
+2026/12/03 19:21:00 MAPE.022: MAP-E status changed from waiting to initializing, interface Tunnel0.0
+2026/12/03 19:21:00 MAPE.022: MAP-E status changed from initializing to getting rule, interface Tunnel0.0
+2026/12/03 19:21:00 MAPE.014: Request MAP-E rule information, interface Tunnel0.0
+2026/12/03 19:21:00 MAPE.015: Success get MAP-E rule information, interface Tunnel0.0
+2026/12/03 19:21:00   IP.021: Interface Tunnel0.0, up
+2026/12/03 19:21:00 MAPE.001: Started MAP-E, interface Tunnel0.0, IPv4 address 91.91.91.91
+2026/12/03 19:21:00 MAPE.003: Assigned CE IPv4 91.91.91.91, CE IPv6 2400:4150:4033:0:5b:5b5b:5b00:0 to interface Tunnel0.0
+2026/12/03 19:21:00 MAPE.009: MAP-E hostname IX-PD.v4.my.home, interface Tunnel0.0
+2026/12/03 19:21:00   IP.021: Interface Tunnel0.0, link up
+2026/12/03 19:21:00   IP.021: Interface Tunnel0.0, link down
+2026/12/03 19:21:00   IP.021: Interface Tunnel0.0, link up
+2026/12/03 19:21:00   IP.021: Interface Tunnel0.0, line protocol up
+2026/12/03 19:21:00 MAPE.022: MAP-E status changed from getting rule to updating DDNS, interface Tunnel0.0
+2026/12/03 19:21:00 MAPE.026: Update MAP-E DDNS, hostname IX-PD.v4.my.home, interface Tunnel0.0
+2026/12/03 19:21:00 MAPE.027: Success update MAP-E DDNS, hostname IX-PD.v4.my.home, interface Tunnel0.0
+2026/12/03 19:21:00 MAPE.022: MAP-E status changed from updating DDNS to active, interface Tunnel0.0
+2026/12/03 19:21:00 MAPE.004: Next get MAP-E rule information after 45764 seconds, interface Tunnel0.0
+
+
+ix-PD-static(config)# ping IX-PD.v4.my.home
+Looking up ipv4 address for "IX-PD.v4.my.home" ...Success
+PING 91.91.91.91 > 91.91.91.91 56 data bytes
+64 bytes from 91.91.91.91: icmp_seq=0 ttl=64 time=0.067 ms
+64 bytes from 91.91.91.91: icmp_seq=1 ttl=64 time=0.024 ms
+64 bytes from 91.91.91.91: icmp_seq=2 ttl=64 time=0.021 ms
+
+--- 91.91.91.91 ping statistics ---
+3 packets transmitted, 3 packets received, 0% packet loss
+round-trip (ms)  min/avg/max = 0.021/0.037/0.067
+ix-PD-static(config)#

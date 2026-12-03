@@ -7,42 +7,31 @@ Section 2: System & Network Utilities
   - format_duration / normalize_datetime : データ整形
   - get_fping_path / ping_target : 死活監視
   - KeaClient          : Kea DHCPv6 制御ソケット通信
+  - get_container_statuses : Docker コンテナ稼働状況取得
 """
 
-import os
-import sys
-import re
-import json
-import time
-import socket
 import datetime
 import ipaddress
+import json
+import os
+import re
+import socket
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
+import sys
 
 from constants import (
     WORKSPACE_DIR, KEA_LEASE_CSV, KEA_CTRL_SOCK, TUNNEL_EVENT_LOG,
 )
+from config_app import APP_CONFIG, calc_br_ipv6
+from config_parsers import parse_pppoe_users, parse_static_ips
 
 
-def _get_app_config():
-    """循環 import を避けるための遅延 APP_CONFIG 取得ヘルパー"""
-    from config import APP_CONFIG  # noqa: PLC0415
-    return APP_CONFIG
-
-
-def calc_br_ipv6(br_prefix: str, br_ipv4_addr: str) -> str:
-    """MapeCommon.pm 準拠で BR_PREFIX (96bit) と BR_IPV4_ADDR から BR_IPV6 を合成する"""
-    clean_pfx = (br_prefix or "").strip().rstrip(":")
-    clean_v4 = (br_ipv4_addr or "").strip()
-    if not clean_pfx or not clean_v4:
-        return ""
-    try:
-        packed = ipaddress.IPv4Address(clean_v4).packed.hex()
-        return f"{clean_pfx}::{packed[:4]}:{packed[4:]}"
-    except ValueError:
-        return ""
-
+def _find_first_existing(candidates):
+    """候補パスのリストから最初に存在するパスを返す。存在しない場合は None。"""
+    for path in candidates:
+        if path and os.path.exists(path):
+            return path
+    return None
 
 
 def load_pppoe_conf_notes():
@@ -51,43 +40,24 @@ def load_pppoe_conf_notes():
     形式: Username Password Client_IP_or_Subnet [Service_Name] [Note...]
     """
     notes = {}
-
-    # pppoe.conf の候補パスを優先順位順に試す
-    conf_candidates = []
-    for candidate_dir in [WORKSPACE_DIR, "/app/workspace", "/app", "."]:
-        if candidate_dir and os.path.exists(candidate_dir):
-            conf_candidates.append(os.path.join(candidate_dir, "pppoe.conf"))
-
-    conf_path = None
-    for c in conf_candidates:
-        if os.path.exists(c):
-            conf_path = c
-            break
-
+    conf_candidates = [
+        os.path.join(candidate_dir, "pppoe.conf")
+        for candidate_dir in (WORKSPACE_DIR, "/app/workspace", "/app", ".")
+        if candidate_dir and os.path.exists(candidate_dir)
+    ]
+    conf_path = _find_first_existing(conf_candidates)
     if conf_path:
         try:
-            with open(conf_path, "r", encoding="utf-8", errors="ignore") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    parts = line.split(None, 4)
-                    if len(parts) >= 3:
-                        uname = parts[0].strip()
-                        subnet = parts[2].strip()
-                        srv_name = parts[3].strip() if len(parts) >= 4 else "*"
-                        note_text = parts[4].strip() if len(parts) >= 5 else ""
-                        notes[uname] = {
-                            "service_name": srv_name,
-                            "ac_name": srv_name,
-                            "note": note_text,
-                            "configured_ip": subnet
-                        }
+            for u in parse_pppoe_users(conf_path):
+                notes[u["username"]] = {
+                    "service_name": u["service_name"],
+                    "ac_name": u["ac_name"],
+                    "note": u["note"],
+                    "configured_ip": u["ip"],
+                }
         except Exception as e:
             print(f"[Config] Error reading {conf_path}: {e}", file=sys.stderr)
-
     return notes
-
 
 
 def load_static_ip_notes():
@@ -97,35 +67,29 @@ def load_static_ip_notes():
     """
     notes_by_key = {}
     notes_by_ip = {}
-    candidates = [
+    target_path = _find_first_existing([
         os.path.join(WORKSPACE_DIR, "map-e-static-ip.conf"),
         "/etc/map-e-static-ip.conf",
         "/app/workspace/map-e-static-ip.conf",
-        "./map-e-static-ip.conf"
-    ]
-    target_path = None
-    for c in candidates:
-        if os.path.exists(c):
-            target_path = c
-            break
-
+        "./map-e-static-ip.conf",
+    ])
     if target_path:
+        dyn_vlans = set()
         try:
-            with open(target_path, "r", encoding="utf-8", errors="ignore") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    parts = [x.strip() for x in line.split(",")]
-                    if len(parts) >= 2:
-                        key = parts[0].lower()
-                        ip_raw = parts[1]
-                        ip_clean = ip_raw.split("/")[0] if "/" in ip_raw else ip_raw
-                        note = parts[2] if len(parts) >= 3 else ""
-                        if note:
-                            notes_by_key[key] = note
-                            if ip_clean and ip_clean != "-":
-                                notes_by_ip[ip_clean] = note
+            for k in ("SLAAC_DYN_VLANS", "PD_DYN_VLANS", "HGW_VLANS"):
+                dyn_vlans.update(str(v) for v in APP_CONFIG.get_vlan_list(k, []))
+        except Exception:
+            pass
+        try:
+            for entry in parse_static_ips(target_path):
+                key = entry["vlan"].lower()
+                ip_raw = entry["ip"]
+                ip_clean = ip_raw.split("/")[0] if "/" in ip_raw else ip_raw
+                note = entry["note"]
+                if note:
+                    notes_by_key[key] = note
+                    if ip_clean and ip_clean != "-" and key not in dyn_vlans:
+                        notes_by_ip[ip_clean] = note
         except Exception as e:
             print(f"[Config] Error reading {target_path}: {e}", file=sys.stderr)
 
@@ -138,14 +102,14 @@ def load_kea_subnet_vlan_map():
     candidates = [
         os.path.join(WORKSPACE_DIR, "kea-dhcp6", "kea-dhcp6.conf"),
         os.path.join("/app", "workspace", "kea-dhcp6", "kea-dhcp6.conf"),
-        "/app/kea-dhcp6.conf"
+        "/app/kea-dhcp6.conf",
     ]
     for p in candidates:
         if os.path.exists(p):
             try:
                 with open(p, "r", encoding="utf-8", errors="ignore") as f:
                     text = f.read()
-                pattern = r"\{\s*\"id\":\s*(\d+).*?\"interface\":\s*\"([^\"]+)\""
+                pattern = r'\{\s*"id":\s*(\d+).*?"interface":\s*"([^"]+)"'
                 for m in re.finditer(pattern, text, re.DOTALL):
                     sid = m.group(1)
                     iface = m.group(2)
@@ -153,7 +117,7 @@ def load_kea_subnet_vlan_map():
                     vlan = vm.group(1) if vm else iface
                     subnets[sid] = {
                         "interface": iface,
-                        "vlan": vlan
+                        "vlan": vlan,
                     }
                 if subnets:
                     break
@@ -181,7 +145,7 @@ def load_tunnel_events():
         # ホスト側の共有ログが空の場合だけ読み出す。
         ret, out, _ = run_cmd([
             "docker", "exec", "mape-provisioning-server",
-            "cat", "/var/log/mape-tunnel-events.log"
+            "cat", "/var/log/mape-tunnel-events.log",
         ])
         if ret == 0:
             event_lines = out.splitlines()
@@ -207,7 +171,7 @@ def load_tunnel_events():
                 if k not in events:
                     events[k] = {
                         "tunnel_created": norm_time,
-                        "last_provisioned": norm_time
+                        "last_provisioned": norm_time,
                     }
                 else:
                     events[k]["last_provisioned"] = norm_time
@@ -218,13 +182,34 @@ def load_tunnel_events():
     return events
 
 
+_VLAN_MODE_TABLE = (
+    ("SLAAC_DYN_VLANS", [60, 61], "SLAAC (動的)"),
+    ("PD_DYN_VLANS",    [62, 63], "DHCP-PD (動的)"),
+    ("SLAAC_FIX_VLANS", [64, 65], "SLAAC (固定IP)"),
+    ("PD_FIX_VLANS",    [66, 67], "DHCP-PD (固定IP)"),
+)
+
+_SEG_MODE_TABLE = {
+    "1": "SLAAC (動的)",
+    "2": "DHCP-PD (動的)",
+    "3": "SLAAC (固定IP)",
+    "4": "DHCP-PD (固定IP)",
+}
+
+
+def _format_hgw_mode(is_fixed: bool, is_pd: bool) -> str:
+    proto = "DHCP-PD" if is_pd else "SLAAC"
+    ip_type = "固定IP" if is_fixed else "動的"
+    return f"HGW・{proto} ({ip_type})"
+
+
 def classify_mape_mode(prefix_str, vlan_str, ce_ip6, config=None):
     """
     MAP-E の接続方式 (SLAAC動的/固定, DHCP-PD動的/固定, HGW・SLAAC動的/固定, HGW・DHCP-PD動的/固定) を判定して返す。
     返り値: 'SLAAC (動的)', 'SLAAC (固定IP)', 'DHCP-PD (動的)', 'DHCP-PD (固定IP)',
             'HGW・SLAAC (動的)', 'HGW・DHCP-PD (動的)', 'HGW・SLAAC (固定IP)', 'HGW・DHCP-PD (固定IP)'
     """
-    cfg = config if config is not None else _get_app_config()
+    cfg = config if config is not None else APP_CONFIG
 
     vlan = None
     if vlan_str and vlan_str != "-":
@@ -243,8 +228,7 @@ def classify_mape_mode(prefix_str, vlan_str, ce_ip6, config=None):
         try:
             if "/" in target_ip:
                 clean_ip, pfx_len = target_ip.split("/", 1)
-                pfx_len_num = int(pfx_len.split("%")[0])
-                if pfx_len_num < 64:
+                if int(pfx_len.split("%")[0]) < 64:
                     is_pd_prefix = True
             else:
                 clean_ip = target_ip.split("%")[0]
@@ -259,54 +243,30 @@ def classify_mape_mode(prefix_str, vlan_str, ce_ip6, config=None):
     # 第4ヘクステット下位バイトが 10 番台以上（HGW配下 /60 委譲: 動的 XX10 / 固定 0010）か判定
     is_hgw_pd_addr = False
     try:
-        if fourth_hextet and (int(fourth_hextet, 16) & 0x00ff) >= 0x0010:
+        if fourth_hextet and (int(fourth_hextet, 16) & 0x00FF) >= 0x0010:
             is_hgw_pd_addr = True
     except Exception:
         pass
+    is_hgw_pd = is_pd_prefix or is_hgw_pd_addr
 
     if vlan is not None:
-        slaac_dyn = cfg.get_vlan_list("SLAAC_DYN_VLANS", [60, 61])
-        pd_dyn = cfg.get_vlan_list("PD_DYN_VLANS", [62, 63])
-        slaac_fix = cfg.get_vlan_list("SLAAC_FIX_VLANS", [64, 65])
-        pd_fix = cfg.get_vlan_list("PD_FIX_VLANS", [66, 67])
-        hgw_dyn = cfg.get_vlan_list("HGW_VLANS", [])
-        hgw_fix = cfg.get_vlan_list("HGW_FIX_VLANS", [])
-
-        if vlan in slaac_dyn:
-            return "SLAAC (動的)"
-        elif vlan in pd_dyn:
-            return "DHCP-PD (動的)"
-        elif vlan in slaac_fix:
-            return "SLAAC (固定IP)"
-        elif vlan in pd_fix:
-            return "DHCP-PD (固定IP)"
-        elif vlan in hgw_dyn:
-            if is_pd_prefix or is_hgw_pd_addr:
-                return "HGW・DHCP-PD (動的)"
-            return "HGW・SLAAC (動的)"
-        elif vlan in hgw_fix:
-            if is_pd_prefix or is_hgw_pd_addr:
-                return "HGW・DHCP-PD (固定IP)"
-            return "HGW・SLAAC (固定IP)"
+        for key, defaults, mode_label in _VLAN_MODE_TABLE:
+            if vlan in cfg.get_vlan_list(key, defaults):
+                return mode_label
+        if vlan in cfg.get_vlan_list("HGW_VLANS", []):
+            return _format_hgw_mode(is_fixed=False, is_pd=is_hgw_pd)
+        if vlan in cfg.get_vlan_list("HGW_FIX_VLANS", []):
+            return _format_hgw_mode(is_fixed=True, is_pd=is_hgw_pd)
 
     # VLAN で判定できない場合はプレフィックスの第3ヘクステットから判定
     if seg:
-        if seg.startswith("1"):
-            return "SLAAC (動的)"
-        elif seg.startswith("2"):
-            return "DHCP-PD (動的)"
-        elif seg.startswith("3"):
-            return "SLAAC (固定IP)"
-        elif seg.startswith("4"):
-            return "DHCP-PD (固定IP)"
-        elif seg.startswith("5"):
-            if is_pd_prefix or is_hgw_pd_addr:
-                return "HGW・DHCP-PD (動的)"
-            return "HGW・SLAAC (動的)"
-        elif seg.startswith("6"):
-            if is_pd_prefix or is_hgw_pd_addr:
-                return "HGW・DHCP-PD (固定IP)"
-            return "HGW・SLAAC (固定IP)"
+        lead = seg[0]
+        if lead in _SEG_MODE_TABLE:
+            return _SEG_MODE_TABLE[lead]
+        if lead == "5":
+            return _format_hgw_mode(is_fixed=False, is_pd=is_hgw_pd)
+        if lead == "6":
+            return _format_hgw_mode(is_fixed=True, is_pd=is_hgw_pd)
 
     return "DHCP-PD (動的)"
 
@@ -372,10 +332,11 @@ def format_duration(seconds):
     return f"{secs}s"
 
 
-_MONTH_MAP = {
+MONTH_MAP = {
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
 }
+_MONTH_MAP = MONTH_MAP
 
 
 def normalize_datetime(val):
@@ -408,7 +369,7 @@ def normalize_datetime(val):
     m_syslog = re.match(r"^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}:\d{2}:\d{2})", val)
     if m_syslog:
         mon_str, day_str, time_str = m_syslog.groups()
-        mon = _MONTH_MAP.get(mon_str.lower())
+        mon = MONTH_MAP.get(mon_str.lower())
         if mon:
             year = datetime.datetime.now().year
             return f"{year:04d}-{mon:02d}-{int(day_str):02d} {time_str}"
@@ -561,8 +522,8 @@ class KeaClient:
                 "command": "lease6-del",
                 "arguments": {
                     "ip-address": addr,
-                    "type": ltype
-                }
+                    "type": ltype,
+                },
             }
             resp = cls.send_cmd(cmd)
             res_code = resp.get("result", -1)
@@ -584,7 +545,10 @@ class KeaClient:
                     lines = f.readlines()
                 if lines:
                     header = lines[0]
-                    new_lines = [header] + [l for l in lines[1:] if not (l.strip().split(",") and l.strip().split(",")[0].strip() == addr)]
+                    new_lines = [header] + [
+                        l for l in lines[1:]
+                        if not (l.strip().split(",") and l.strip().split(",")[0].strip() == addr)
+                    ]
                     with open(KEA_LEASE_CSV, "w", encoding="utf-8") as f:
                         f.writelines(new_lines)
                     results.append(f"Cleaned CSV for {addr}")
@@ -595,246 +559,18 @@ class KeaClient:
 
 
 # =============================================================================
-# Section 3: Log Parsing Helpers
-#   handlers.py から抽出したログ解析ユーティリティ群。
-#   DashboardHandler は下記の関数を直接呼び出す。
-# =============================================================================
-
-def parse_line_datetime(line):
-    """ログ行から日時（エポック秒, YYYY-MM-DD HH:MM:SS, 本文）を抽出する"""
-    cur_year = datetime.datetime.now().year
-    month_map = _MONTH_MAP
-
-    # 1. Docker --timestamps (UTC ISO 形式): 2026-09-04T14:24:25.789342740Z <rest>
-    m_docker = re.match(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?)Z\s+(.*)$', line)
-    if m_docker:
-        utc_str, rest = m_docker.groups()
-        try:
-            dt_utc = datetime.datetime.fromisoformat(utc_str.split('.')[0])
-            dt_jst = dt_utc + datetime.timedelta(hours=9)
-            ts = dt_jst.timestamp()
-            m_inner = re.match(r'^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+(.*)$', rest)
-            if m_inner:
-                inner_dt_str, inner_rest = m_inner.groups()
-                dt_inner = datetime.datetime.fromisoformat(inner_dt_str.split('.')[0])
-                return dt_inner.timestamp(), dt_inner.strftime("%Y-%m-%d %H:%M:%S"), inner_rest
-            return ts, dt_jst.strftime("%Y-%m-%d %H:%M:%S"), rest
-        except Exception:
-            pass
-
-    # 2. ISO 形式: 2026-09-04T22:44:38+09:00 or 2026-09-04 23:24:13
-    m_iso = re.search(r'(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:[+-]\d{2}:\d{2})?', line)
-    if m_iso:
-        y, m, d, hh, mm, ss = map(int, m_iso.groups()[:6])
-        try:
-            dt = datetime.datetime(y, m, d, hh, mm, ss)
-            return dt.timestamp(), dt.strftime("%Y-%m-%d %H:%M:%S"), line
-        except Exception:
-            pass
-
-    # 3. Syslog 形式: Sep  4 23:24:04 or Sep 04 23:24:04
-    m_syslog = re.search(r'([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})', line)
-    if m_syslog:
-        mon_str, d, hh, mm, ss = m_syslog.groups()
-        mon = month_map.get(mon_str.lower())
-        if mon:
-            try:
-                dt = datetime.datetime(cur_year, mon, int(d), int(hh), int(mm), int(ss))
-                return dt.timestamp(), dt.strftime("%Y-%m-%d %H:%M:%S"), line
-            except Exception:
-                pass
-
-    # 4. HTTP / Provisioning server 形式: [04/Sep/2026 23:24:32]
-    m_http = re.search(r'\[?(\d{2})/([A-Za-z]{3})/(\d{4})[:\s](\d{2}):(\d{2}):(\d{2})', line)
-    if m_http:
-        d, mon_str, y, hh, mm, ss = m_http.groups()
-        mon = month_map.get(mon_str.lower())
-        if mon:
-            try:
-                dt = datetime.datetime(int(y), mon, int(d), int(hh), int(mm), int(ss))
-                return dt.timestamp(), dt.strftime("%Y-%m-%d %H:%M:%S"), line
-            except Exception:
-                pass
-
-    # 5. BIND 形式: 04-Sep-2026 23:24:00.123
-    m_bind = re.search(r'(\d{2})-([A-Za-z]{3})-(\d{4})\s+(\d{2}):(\d{2}):(\d{2})', line)
-    if m_bind:
-        d, mon_str, y, hh, mm, ss = m_bind.groups()
-        mon = month_map.get(mon_str.lower())
-        if mon:
-            try:
-                dt = datetime.datetime(int(y), mon, int(d), int(hh), int(mm), int(ss))
-                return dt.timestamp(), dt.strftime("%Y-%m-%d %H:%M:%S"), line
-            except Exception:
-                pass
-
-    return None, None, line
-
-
-def detect_log_level(line):
-    """ログ行から重要度レベル (DEBUG, INFO, WARN, ERROR) を抽出する"""
-    # ただし -DEBUG や +DEBUG などのコンパイルオプション文字列は除外
-    m = re.search(r'(?<![-+A-Za-z0-9_])(DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|ERR|FATAL|CRIT|ALERT|EMERG)(?![-+A-Za-z0-9_])', line, re.IGNORECASE)
-    if m:
-        w = m.group(1).upper()
-        if w == "NOTICE":
-            return "INFO"
-        elif w == "WARNING":
-            return "WARN"
-        elif w in ("ERR", "FATAL", "CRIT", "ALERT", "EMERG"):
-            return "ERROR"
-        return w
-    return "INFO"
-
-
-def read_tail_with_rotations(primary_path, max_lines=200):
-    """ログファイルとローテーションファイル (.1, .2.gz, ...) を結合して末尾 max_lines 行を返す"""
-    import gzip as _gzip
-    lines = []
-    if os.path.exists(primary_path) and os.path.getsize(primary_path) > 0:
-        ret, out, _ = run_cmd(["tail", "-n", str(max_lines), primary_path])
-        if ret == 0 and out:
-            lines = out.splitlines()
-
-    rot_idx = 1
-    while len(lines) < max_lines:
-        plain_path = f"{primary_path}.{rot_idx}"
-        gz_path = f"{primary_path}.{rot_idx}.gz"
-        needed = max_lines - len(lines)
-        found = False
-
-        if os.path.exists(plain_path) and os.path.getsize(plain_path) > 0:
-            ret, out, _ = run_cmd(["tail", "-n", str(needed), plain_path])
-            if ret == 0 and out:
-                lines = out.splitlines() + lines
-            found = True
-        elif os.path.exists(gz_path) and os.path.getsize(gz_path) > 0:
-            try:
-                with _gzip.open(gz_path, "rt", encoding="utf-8", errors="replace") as gz:
-                    gz_lines = gz.readlines()
-                    lines = [l.rstrip("\r\n") for l in gz_lines[-needed:]] + lines
-                found = True
-            except Exception:
-                pass
-
-        if not found:
-            break
-        rot_idx += 1
-
-    return lines[-max_lines:]
-
-
-def fetch_logs_by_type(log_type, max_lines=200, level_filter="INFO"):
-    """
-    ログ種別 (pppoe / mape / kea / bind / radvd / chrony / messages) に応じた
-    ログ行リストとソース説明文字列を返す。
-    """
-    from constants import LOG_DIR as _LOG_DIR  # noqa: PLC0415
-
-    lines = []
-    source_desc = ""
-
-    if log_type == "pppoe":
-        p = os.path.join(_LOG_DIR, "pppoe-server.log")
-        file_lines = read_tail_with_rotations(p, max_lines)
-        if file_lines:
-            source_desc = f"ファイル: {p}"
-            lines = file_lines
-        else:
-            source_desc = "コンテナ: pppoe-server"
-            ret_l, out_l, err_l = run_cmd(["docker", "logs", "--timestamps", "--tail", str(max_lines), "pppoe-server"])
-            combined = (out_l + "\n" + err_l).strip()
-            lines = combined.splitlines() if (ret_l == 0 and combined) else []
-
-    elif log_type == "mape":
-        p_tun = os.path.join(_LOG_DIR, "mape-tunnel-events.log")
-        p_prov = os.path.join(_LOG_DIR, "mape-provisioning-server.log")
-        accum = []
-        tun_lines = read_tail_with_rotations(p_tun, max_lines)
-        if tun_lines:
-            accum.extend(tun_lines)
-        prov_lines = read_tail_with_rotations(p_prov, max_lines)
-        if prov_lines:
-            accum.extend(prov_lines)
-        ret, out, err = run_cmd(["docker", "logs", "--timestamps", "--tail", str(max_lines), "mape-provisioning-server"])
-        d_lines = (out + "\n" + err).strip().splitlines()
-        accum.extend([l for l in d_lines if l.strip()])
-        source_desc = "MAP-E トンネル & プロビジョニングログ"
-        lines = accum[-max_lines:] if accum else []
-
-    elif log_type == "kea":
-        lvl = level_filter.upper()
-        if lvl == "DEBUG":
-            p = os.path.join(_LOG_DIR, "kea", "kea-dhcp6-debug.log")
-            if not os.path.exists(p) or os.path.getsize(p) == 0:
-                p = os.path.join(_LOG_DIR, "kea", "kea-dhcp6.log")
-        elif lvl in ("WARN", "ERROR"):
-            p = os.path.join(_LOG_DIR, "kea", "kea-dhcp6-warn.log")
-            if not os.path.exists(p) or os.path.getsize(p) == 0:
-                p = os.path.join(_LOG_DIR, "kea", "kea-dhcp6.log")
-        else:
-            p = os.path.join(_LOG_DIR, "kea", "kea-dhcp6.log")
-        file_lines = read_tail_with_rotations(p, max_lines)
-        if file_lines:
-            source_desc = f"ファイル: {p}"
-            lines = file_lines
-        else:
-            ret, out, err = run_cmd(["docker", "logs", "--timestamps", "--tail", str(max_lines), "kea-dhcp6"])
-            d_lines = (out + "\n" + err).strip().splitlines()
-            if d_lines:
-                source_desc = "コンテナ: kea-dhcp6 (STDOUT)"
-                lines = d_lines[-max_lines:]
-            else:
-                source_desc = "kea-dhcp6"
-                lines = []
-
-    elif log_type == "bind":
-        p = os.path.join(_LOG_DIR, "bind.log")
-        file_lines = read_tail_with_rotations(p, max_lines)
-        if file_lines:
-            source_desc = f"ファイル: {p}"
-            lines = file_lines
-        else:
-            source_desc = "コンテナ: bind9"
-            ret, out, err = run_cmd(["docker", "logs", "--timestamps", "--tail", str(max_lines), "bind9"])
-            combined = (out + "\n" + err).strip()
-            lines = combined.splitlines() if combined else []
-
-    elif log_type == "radvd":
-        p = os.path.join(_LOG_DIR, "radvd.log")
-        lines = read_tail_with_rotations(p, max_lines)
-        source_desc = f"ファイル: {p}"
-
-    elif log_type == "chrony":
-        p = os.path.join(_LOG_DIR, "chrony.log")
-        lines = read_tail_with_rotations(p, max_lines)
-        source_desc = f"ファイル: {p}"
-
-    elif log_type == "messages":
-        if level_filter.upper() in ("WARN", "ERROR"):
-            p = os.path.join(_LOG_DIR, "errors.log")
-            if not os.path.exists(p) or os.path.getsize(p) == 0:
-                p = os.path.join(_LOG_DIR, "messages")
-        else:
-            p = os.path.join(_LOG_DIR, "messages")
-        file_lines = read_tail_with_rotations(p, max_lines * 5)
-        # ダッシュボード自身のアクセスログおよび個別サービスログを messages から除外
-        exclude_pattern = re.compile(r'\b(pppd|pppoe-server|kea-dhcp6|kea-map-e-hook|named|bind9|radvd|chrony|chronyd|web-dashboard)\b')
-        filtered = [l for l in file_lines if not exclude_pattern.search(l)]
-        lines = filtered[-max_lines:]
-        source_desc = f"ファイル: {p}"
-
-    elif log_type == "dashboard":
-        p = os.path.join(_LOG_DIR, "web-dashboard-access.log")
-        lines = read_tail_with_rotations(p, max_lines)
-        source_desc = f"ファイル: {p}"
-
-    return lines, source_desc
-
-
-# =============================================================================
 # Section 4: Container Status Helpers
 # =============================================================================
+
+_CONTAINER_KEY_MAP = (
+    ("radvd", "radvd"),
+    ("bind9", "bind9"),
+    ("kea_dhcp6", "kea-dhcp6"),
+    ("axosyslog", "axosyslog"),
+    ("chrony", "chrony"),
+    ("provisioning_server", "mape-provisioning-server"),
+)
+
 
 def get_container_statuses():
     """Docker コンテナの稼働状況を取得し、主要サービス別のステータス辞書を返す。"""
@@ -854,7 +590,7 @@ def get_container_statuses():
                     "name": name,
                     "state": state,
                     "status": status,
-                    "level": level
+                    "level": level,
                 }
 
     def _resolve(target_name):
@@ -865,27 +601,25 @@ def get_container_statuses():
                 return v
         return {"name": target_name, "state": "not_found", "status": "停止 / 未検出", "level": "down"}
 
-    # 1. radvd
-    c_radvd = _resolve("radvd")
-    # 2. bind9
-    c_bind9 = _resolve("bind9")
-    # 3. kea-dhcp6
-    c_kea = _resolve("kea-dhcp6")
-    # 4. axosyslog
-    c_syslog = _resolve("axosyslog")
-    # 5. pppoe (単一統合コンテナ)
-    pppoe_items = [_resolve("pppoe-server")]
-    # 6. chrony
-    c_chrony = _resolve("chrony")
-    # 7. provisioning-server
-    c_prov = _resolve("mape-provisioning-server")
+    result = {out_key: _resolve(container_name) for out_key, container_name in _CONTAINER_KEY_MAP}
+    result["pppoe"] = [_resolve("pppoe-server")]
+    return result
 
-    return {
-        "radvd": c_radvd,
-        "bind9": c_bind9,
-        "kea_dhcp6": c_kea,
-        "axosyslog": c_syslog,
-        "pppoe": pppoe_items,
-        "chrony": c_chrony,
-        "provisioning_server": c_prov
-    }
+
+# =============================================================================
+# Section 5: 下位互換 re-export (log_utils へ分離した関数群の遅延解決)
+# =============================================================================
+
+_LOG_EXPORTS = {
+    "parse_line_datetime",
+    "detect_log_level",
+    "read_tail_with_rotations",
+    "fetch_logs_by_type",
+}
+
+
+def __getattr__(name: str):
+    if name in _LOG_EXPORTS:
+        import log_utils
+        return getattr(log_utils, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -106,8 +106,10 @@ def load_mape_calc():
     sys.exit("[mape-tunnel-sync] ERROR: mape_calc not found (set MAPE_CALC=/path/to/mape_calc)")
 
 
-def psid_of(vlan):
-    """商用 OCN 1,008 ポート仕様の PSID (1..63)。gen_system_mod.pl / gen_kea_configs.pl と同一式"""
+def psid_of(vlan, mc=None):
+    """商用 OCN 1,008 ポート仕様の PSID (1..63)。mape_calc.calc_psid_from_vlan と同一式"""
+    if mc is not None and hasattr(mc, "calc_psid_from_vlan"):
+        return mc.calc_psid_from_vlan(vlan)
     return ((int(vlan) - 1) % 63) + 1
 
 
@@ -207,11 +209,13 @@ def desired_tunnels(mc):
     specs = []
     for v in cfg.get("SLAAC_DYN_VLANS", []):
         h3 = int(cfg["SLAAC_BR_BASE"]) + v
-        specs.append((v, "slaac_dyn", f"{base}:{h3}:{psid_of(v):02x}00::", "SLAAC動的 RA/64", psid_of(v)))
+        p = psid_of(v, mc)
+        specs.append((v, "slaac_dyn", f"{base}:{h3}:{p:02x}00::", "SLAAC動的 RA/64", p))
     if cfg.get("PD_POOL"):
         for v in cfg.get("PD_DYN_VLANS", []):
             h3 = int(cfg["PD_POOL"]) + v
-            specs.append((v, "pd_dyn", f"{base}:{h3}:{psid_of(v):02x}00::", "PD動的 PD/56", psid_of(v)))
+            p = psid_of(v, mc)
+            specs.append((v, "pd_dyn", f"{base}:{h3}:{p:02x}00::", "PD動的 PD/56", p))
     if cfg.get("SLAAC_FIX_BR_PREFIX"):
         for v in cfg.get("SLAAC_FIX_VLANS", []):
             if mc.load_static_map(mc.STATIC_IP_CONF_PATH, v):
@@ -225,8 +229,9 @@ def desired_tunnels(mc):
     if cfg.get("HGW_BR_BASE"):
         for v in cfg.get("HGW_VLANS", []):
             h3 = int(cfg["HGW_BR_BASE"]) + v
-            specs.append((v, "hgw_dyn", f"{base}:{h3}:{psid_of(v):02x}00::", "HGW動的 RA/64", psid_of(v)))
-            specs.append((v, "hgw_dyn", f"{base}:{h3}:{psid_of(v):02x}10::", "HGW動的 PD/60", psid_of(v)))
+            p = psid_of(v, mc)
+            specs.append((v, "hgw_dyn", f"{base}:{h3}:{p:02x}00::", "HGW動的 RA/64", p))
+            specs.append((v, "hgw_dyn", f"{base}:{h3}:{p:02x}10::", "HGW動的 PD/60", p))
     if cfg.get("HGW_FIX_BR_BASE"):
         for v in cfg.get("HGW_FIX_VLANS", []):
             if mc.load_static_map(mc.STATIC_IP_CONF_PATH, v):
@@ -333,6 +338,72 @@ def cleanup_neighbors(active_vifs, keep_ce6):
                   f"[NEIGH-CLEANUP] deleted stale permanent neigh {addr} dev {dev}")
 
 
+def _replace_preseed_route(dst_cidr, ce6, desc, table=None):
+    """事前登録トンネル経路 (proto 250) を main または指定 PBR テーブルへ投入する"""
+    tbl_args = ["table", str(table)] if table is not None else []
+    tbl_label = f" (table {table})" if table is not None else ""
+    tag = "TUNNEL-PRESEED-PBR" if table is not None else "TUNNEL-PRESEED"
+    apply(
+        [
+            "ip", "route", "replace", dst_cidr, "dev", TUNNEL_DEV,
+            *tbl_args,
+            "proto", PRESEED_PROTO, "src", BR_IPV4_ADDR,
+            "encap", "ip6", "src", BR_IPV6, "dst", ce6,
+        ],
+        f"[{tag}] {dst_cidr}{tbl_label} -> {ce6} ({desc})",
+    )
+
+
+def _sync_preseed_routes(desired, existing):
+    """算出された事前登録トンネルを PBR テーブルおよび main テーブルへ同期登録する"""
+    for v4, d in sorted(desired.items()):
+        psid = d.get("psid", 0)
+        plen = d.get("plen", "32")
+        dst_cidr = f"{v4}/{plen}"
+        pbr_tbl = (300 + psid) if psid and 1 <= psid <= 63 else None
+
+        # 3-a. PBR テーブルへの登録 (PSID 1..63)
+        if pbr_tbl:
+            cur_pbr = existing.get((v4, plen, pbr_tbl))
+            if cur_pbr and cur_pbr["ce6"] == d["ce6"] and cur_pbr["preseed"]:
+                log(f"[TUNNEL-PBR-OK] {dst_cidr} (table {pbr_tbl}) -> {d['ce6']} ({d['desc']})")
+            else:
+                _replace_preseed_route(dst_cidr, d["ce6"], d["desc"], table=pbr_tbl)
+
+        # 3-b. main テーブル (254) への登録 (フォールバック / 単一CE時 / 固定IP用)
+        cur_main = existing.get((v4, plen, 254))
+        if cur_main and cur_main["ce6"] == d["ce6"] and cur_main["preseed"]:
+            log(f"[TUNNEL-OK] {dst_cidr} -> {d['ce6']} ({d['desc']})")
+        else:
+            _replace_preseed_route(dst_cidr, d["ce6"], d["desc"])
+
+        egress = egress_dev_of(d["ce6"])
+        if not DRY_RUN and egress != d["vif"]:
+            log(f"WARNING: CE IPv6 {d['ce6']} resolves to dev {egress}, expected {d['vif']}",
+                syslog.LOG_WARNING)
+
+
+def _cleanup_obsolete_routes(desired, active_vifs):
+    """不要になった事前登録経路および到達不能な動的登録経路を削除する"""
+    for r in current_tunnel_routes():
+        if r["preseed"]:
+            tbl = r.get("table", 254)
+            d_ent = desired.get(r["v4"])
+            expected_plen = d_ent.get("plen", "32") if d_ent else None
+            is_valid_pbr = False
+            if 301 <= tbl <= 363:
+                expected_psid = tbl - 300
+                is_valid_pbr = bool(d_ent and d_ent.get("psid") == expected_psid and r["plen"] == expected_plen)
+            is_valid_main = bool(tbl == 254 and d_ent and r["plen"] == expected_plen)
+
+            if not (is_valid_pbr or is_valid_main):
+                del_route(r, f"no longer derived from current VLAN config (table {tbl})")
+            continue
+        egress = egress_dev_of(r["ce6"])
+        if egress not in active_vifs:
+            del_route(r, f"CE IPv6 unreachable via active MAP-E VLAN (dev={egress})")
+
+
 # -----------------------------------------------------------------------------
 # main
 # -----------------------------------------------------------------------------
@@ -388,61 +459,11 @@ def main():
     # 3. 事前登録
     desired = desired_tunnels(mc)
     existing_all = current_tunnel_routes()
-    # (v4, plen, table) をキーにして既存経路を管理
     existing = {(r["v4"], r["plen"], r.get("table", 254)): r for r in existing_all}
-
-    for v4, d in sorted(desired.items()):
-        psid = d.get("psid", 0)
-        plen = d.get("plen", "32")
-        dst_cidr = f"{v4}/{plen}"
-        pbr_tbl = (300 + psid) if psid and 1 <= psid <= 63 else None
-
-        # 3-a. PBR テーブルへの登録 (PSID 1..63)
-        if pbr_tbl:
-            cur_pbr = existing.get((v4, plen, pbr_tbl))
-            if cur_pbr and cur_pbr["ce6"] == d["ce6"] and cur_pbr["preseed"]:
-                log(f"[TUNNEL-PBR-OK] {dst_cidr} (table {pbr_tbl}) -> {d['ce6']} ({d['desc']})")
-            else:
-                apply(["ip", "route", "replace", dst_cidr, "dev", TUNNEL_DEV,
-                       "table", str(pbr_tbl),
-                       "proto", PRESEED_PROTO, "src", BR_IPV4_ADDR,
-                       "encap", "ip6", "src", BR_IPV6, "dst", d["ce6"]],
-                      f"[TUNNEL-PRESEED-PBR] {dst_cidr} (table {pbr_tbl}) -> {d['ce6']} ({d['desc']})")
-
-        # 3-b. main テーブル (254) への登録 (フォールバック / 単一CE時 / 固定IP用)
-        cur_main = existing.get((v4, plen, 254))
-        if cur_main and cur_main["ce6"] == d["ce6"] and cur_main["preseed"]:
-            log(f"[TUNNEL-OK] {dst_cidr} -> {d['ce6']} ({d['desc']})")
-        else:
-            apply(["ip", "route", "replace", dst_cidr, "dev", TUNNEL_DEV,
-                   "proto", PRESEED_PROTO, "src", BR_IPV4_ADDR,
-                   "encap", "ip6", "src", BR_IPV6, "dst", d["ce6"]],
-                  f"[TUNNEL-PRESEED] {dst_cidr} -> {d['ce6']} ({d['desc']})")
-
-        egress = egress_dev_of(d["ce6"])
-        if not DRY_RUN and egress != d["vif"]:
-            log(f"WARNING: CE IPv6 {d['ce6']} resolves to dev {egress}, expected {d['vif']}",
-                syslog.LOG_WARNING)
+    _sync_preseed_routes(desired, existing)
 
     # 4. 不要経路の削除
-    current_all = current_tunnel_routes()
-    for r in current_all:
-        if r["preseed"]:
-            tbl = r.get("table", 254)
-            d_ent = desired.get(r["v4"])
-            expected_plen = d_ent.get("plen", "32") if d_ent else None
-            is_valid_pbr = False
-            if 301 <= tbl <= 363:
-                expected_psid = tbl - 300
-                is_valid_pbr = bool(d_ent and d_ent.get("psid") == expected_psid and r["plen"] == expected_plen)
-            is_valid_main = bool(tbl == 254 and d_ent and r["plen"] == expected_plen)
-
-            if not (is_valid_pbr or is_valid_main):
-                del_route(r, f"no longer derived from current VLAN config (table {tbl})")
-            continue
-        egress = egress_dev_of(r["ce6"])
-        if egress not in active_vifs:
-            del_route(r, f"CE IPv6 unreachable via active MAP-E VLAN (dev={egress})")
+    _cleanup_obsolete_routes(desired, active_vifs)
 
     # 5. 近隣エントリの整理
     keep_ce6 = {r["ce6"] for r in current_tunnel_routes()}

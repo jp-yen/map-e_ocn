@@ -8,39 +8,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/main.css">
-  <style>
-    body {
-      margin: 0;
-      padding: 0;
-      height: 100vh;
-      overflow: hidden;
-      background: var(--bg-panel);
-      display: flex;
-      flex-direction: column;
-    }
-    .config-page-wrapper {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      height: 100vh;
-      max-height: 100vh;
-      overflow: hidden;
-      background: var(--bg-panel);
-    }
-    .config-page-wrapper .config-modal-box {
-      width: 100% !important;
-      max-width: 100% !important;
-      height: 100vh !important;
-      max-height: 100vh !important;
-      margin: 0 !important;
-      border: none !important;
-      border-radius: 0 !important;
-      box-shadow: none !important;
-      animation: none !important;
-    }
-  </style>
 </head>
-<body>
+<body class="config-page">
   <div class="config-page-wrapper">
     <div class="config-modal-box">
       <!-- Config Header Bar -->
@@ -272,12 +241,13 @@
             <table class="table-editor">
               <thead>
                 <tr>
-                  <th style="width: 18%;" class="config-sortable" onclick="sortConfigTable('pppoeUsr','username')">ユーザー名 <span class="config-sort-indicator" id="usrInd-username"></span></th>
+                  <th style="width: 3%; min-width: 30px; text-align:center;" title="ドラッグ＆ドロップで並び替え"></th>
+                  <th style="width: 17%;" class="config-sortable" onclick="sortConfigTable('pppoeUsr','username')">ユーザー名 <span class="config-sort-indicator" id="usrInd-username"></span></th>
                   <th style="width: 10%;" class="config-sortable" onclick="sortConfigTable('pppoeUsr','password')">パスワード <span class="config-sort-indicator" id="usrInd-password"></span></th>
                   <th style="width: 14%;" class="config-sortable" onclick="sortConfigTable('pppoeUsr','ip')">割当 IP / サブネット <small style="color:var(--accent-cyan);" title="空欄または * でIPプールから自動払い出し">(空欄/* でプール)</small> <span class="config-sort-indicator" id="usrInd-ip"></span></th>
                   <th style="width: 13%;" class="config-sortable" onclick="sortConfigTable('pppoeUsr','service_name')">Service-Name <span class="config-sort-indicator" id="usrInd-service_name"></span></th>
-                  <th style="width: 17%;" class="config-sortable" onclick="sortConfigTable('pppoeUsr','ddns_v4')">IPv4 DDNS ホスト名 <span class="config-sort-indicator" id="usrInd-ddns_v4"></span></th>
-                  <th style="width: 22%;" class="config-sortable" onclick="sortConfigTable('pppoeUsr','note')">備考 <span class="config-sort-indicator" id="usrInd-note"></span></th>
+                  <th style="width: 16%;" class="config-sortable" onclick="sortConfigTable('pppoeUsr','ddns_v4')">IPv4 DDNS ホスト名 <span class="config-sort-indicator" id="usrInd-ddns_v4"></span></th>
+                  <th style="width: 21%;" class="config-sortable" onclick="sortConfigTable('pppoeUsr','note')">備考 <span class="config-sort-indicator" id="usrInd-note"></span></th>
                   <th style="width: 6%; min-width: 52px; text-align:center;">操作</th>
                 </tr>
               </thead>
@@ -414,24 +384,31 @@
           <div class="info-card-blue" style="margin-top: 10px; margin-bottom: 12px;">
             <div style="font-weight:700; margin-bottom:4px; font-size:13.5px;">💡 固定IP・回線備考および DDNS（ホスト名）の登録について</div>
             ・<strong>固定 IP を割り当てる場合</strong>: 「1️⃣ VLAN」タブで指定した VLAN 番号をプルダウンから選択し、固定 IPv4 アドレス（例: <code>192.168.200.1/32</code>）を入力します（商用 OCN と同様に MAC アドレスや EUI-64 に依存せず回線 VLAN 単位で固定 IP が割り当てられます）。<br>
-            ・<strong>動的 IP のまま備考や DDNS を登録する場合</strong>: 固定 IPv4 アドレスを<strong>空欄</strong>のまま入力してください（動的IP扱いとなります）。<br>
+            ・<strong>動的 IP のまま備考や DDNS を登録する場合</strong>: 動的 IP 用 VLAN（<code>SLAAC動的</code> / <code>DHCP-PD動的</code> / <code>HGW動的</code>）を選択した場合は固定 IPv4 入力欄がグレーアウトして無効化され、既に入力されている固定 IPv4 があっても値は消さずに保持したまま無視されます（DDNS ホスト名や備考のみ有効になります）。固定 IP 用 VLAN の場合も固定 IPv4 を<strong>空欄</strong>にすれば動的 IP 扱いとなります。<br>
             ・<strong>DDNS ホスト名</strong>: DNS に自動登録するホスト名（例: <code>cebox1.p-ns.flets-west.jp</code>）を入力します（空欄可）。
           </div>
 
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
             <div style="font-weight:600; color:var(--text-strong); font-size:13.5px;">IPoE クライアント登録</div>
-            <button class="btn-add-row" onclick="addStaticIPRow('ipoe')">＋ 回線追加</button>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn-primary" id="btn_ipoe_csv_toggle" onclick="toggleIPoEStaticEditMode()"
+                style="padding:4px 10px; font-size:12px; background:linear-gradient(135deg, #0284c7, #0369a1); border:none; border-radius:4px; color:#fff; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:4px;">
+                <span id="btn_ipoe_csv_toggle_text">📝 CSV編集モード</span>
+              </button>
+              <button type="button" class="btn-add-row" id="btn_ipoe_add_static" onclick="addStaticIPRow('ipoe')">＋ 回線追加</button>
+            </div>
           </div>
 
-          <div class="table-editor-container" style="margin-bottom: 8px;">
+          <div id="cfg_ipoe_static_table_container" class="table-editor-container" style="margin-bottom: 8px;">
             <table class="table-editor">
               <thead>
                 <tr>
+                  <th style="width: 3%; min-width: 30px; text-align:center;" title="ドラッグ＆ドロップで並び替え"></th>
                   <th style="width: 16%;" class="config-sortable" onclick="sortConfigTable('ipoeStatic','vlan')">VLAN 番号 <span class="config-sort-indicator" id="staticInd-vlan"></span></th>
                   <th style="width: 16%;" class="config-sortable" onclick="sortConfigTable('ipoeStatic','ip')">固定 IPv4 (空欄で動的) <span class="config-sort-indicator" id="staticInd-ip"></span></th>
-                  <th style="width: 18%;" class="config-sortable" onclick="sortConfigTable('ipoeStatic','ddns_v6')">IPv6 DDNS ホスト名 (FQDN) <span class="config-sort-indicator" id="staticInd-ddns_v6"></span></th>
-                  <th style="width: 18%;" class="config-sortable" onclick="sortConfigTable('ipoeStatic','ddns_v4')">IPv4 DDNS ホスト名 (FQDN) <span class="config-sort-indicator" id="staticInd-ddns_v4"></span></th>
-                  <th style="width: 26%;" class="config-sortable" onclick="sortConfigTable('ipoeStatic','note')">備考 (Note) <span class="config-sort-indicator" id="staticInd-note"></span></th>
+                  <th style="width: 17%;" class="config-sortable" onclick="sortConfigTable('ipoeStatic','ddns_v6')">IPv6 DDNS ホスト名 (FQDN) <span class="config-sort-indicator" id="staticInd-ddns_v6"></span></th>
+                  <th style="width: 17%;" class="config-sortable" onclick="sortConfigTable('ipoeStatic','ddns_v4')">IPv4 DDNS ホスト名 (FQDN) <span class="config-sort-indicator" id="staticInd-ddns_v4"></span></th>
+                  <th style="width: 25%;" class="config-sortable" onclick="sortConfigTable('ipoeStatic','note')">備考 (Note) <span class="config-sort-indicator" id="staticInd-note"></span></th>
                   <th style="width: 6%; min-width: 52px; text-align:center;">操作</th>
                 </tr>
               </thead>
@@ -439,6 +416,20 @@
                 <!-- Filled dynamically -->
               </tbody>
             </table>
+          </div>
+
+          <!-- IPoE CSV Direct Edit Container (Hidden by default) -->
+          <div id="cfg_ipoe_static_csv_container" style="display:none; margin-top:8px; margin-bottom:8px;">
+            <div class="config-help-box">
+              <div style="font-size:12px; color:var(--text-muted); line-height:1.5;">
+                💡 <strong style="color:var(--text-strong);">書式:</strong> <code class="config-code-sample">VLAN番号, 固定IPv4(空欄または-で動的), IPv6 DDNSホスト名(任意), IPv4 DDNSホスト名(任意), 備考(任意)</code><br>
+                <span style="font-size:11.5px; color:var(--text-faint);">※ カンマ(CSV)、タブ(Excelからの貼り付け)、半角スペース区切りのいずれも自動認識します。行頭
+                  <code>#</code> や空行はコメントとして扱われます。動的 IP 用 VLAN では固定 IPv4 が入力されていても無視されます。</span>
+              </div>
+            </div>
+            <textarea id="cfg_ipoe_static_csv_textarea" class="pppoe-csv-textarea" spellcheck="false"
+              placeholder="# VLAN番号, 固定IPv4, IPv6 DDNSホスト名, IPv4 DDNSホスト名, 備考&#10;809, 192.168.200.1/32, cebox1.p-ns.flets-west.jp, cebox1.v4.flets-west.jp, 本社ルーター固定IP&#10;801, -, cebox2.p-ns.flets-west.jp, cebox2.v4.flets-west.jp, 動的検証機"
+              oninput="onIPoECSVInputChanged()"></textarea>
           </div>
           <div class="config-hint" style="margin-bottom: 20px; line-height: 1.6;">
             ※固定IP8&nbsp;&nbsp;= /29<br>
@@ -682,32 +673,8 @@
   <script src="/js/bearded-themes.js?v=20261004_banana"></script>
   <script src="/js/theme-manager.js?v=20261004_banana"></script>
   <script src="/js/tables.js"></script>
-  <script src="/js/config-editor.js?v=20261107_dash_port"></script>
-  <script>
-    function showToast(message, isSuccess = true) {
-      const container = document.getElementById("toastContainer");
-      if (!container) return;
-      const toast = document.createElement("div");
-      toast.className = `toast ${isSuccess ? "toast-success" : "toast-error"}`;
-      toast.innerHTML = `<span>${isSuccess ? "✓" : "⚠️"}</span> <span>${message}</span>`;
-      container.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = "0";
-        toast.style.transform = "translateY(10px)";
-        toast.style.transition = "all 0.3s";
-        setTimeout(() => toast.remove(), 300);
-      }, 3500);
-    }
-
-    document.addEventListener("DOMContentLoaded", async () => {
-      await loadConfigData();
-      const hash = window.location.hash;
-      let tab = 1;
-      if (hash.startsWith("#tab=")) {
-        tab = parseInt(hash.replace("#tab=", ""), 10) || 1;
-      }
-      switchConfigTab(tab);
-    });
-  </script>
+  <script src="/js/config-editor.js?v=20261203_refactor"></script>
+  <script src="/js/config-pppoe.js?v=20261203_refactor"></script>
+  <script src="/js/config-ipoe.js?v=20261203_refactor"></script>
 </body>
 </html>

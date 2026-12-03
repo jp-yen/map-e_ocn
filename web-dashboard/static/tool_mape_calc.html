@@ -68,13 +68,13 @@
 
       <!-- VLAN ID Field -->
       <div class="form-group" id="vlanGroup">
-        <label class="form-label" for="vlanInput">
+        <div class="form-label">
           <span>VLAN ID</span>
           <span class="badge badge-required" id="vlanBadge">必須</span>
-        </label>
-        <input type="number" class="form-control mono" id="vlanInput" value="4" min="1" max="4094" oninput="onVlanInput()">
-        <div class="input-hint" id="vlanHint">map-e.conf の VLAN 番号を指定してください。</div>
+        </div>
+        <input type="hidden" id="vlanInput" value="4">
         <div class="quick-chips" id="vlanChips"></div>
+        <div class="input-hint" id="vlanHint">map-e.conf に登録されている VLAN を選択してください。</div>
       </div>
 
       <!-- Client MAC Address Field -->
@@ -303,7 +303,7 @@
     <span>✅</span> <span id="toastMsg">クリップボードにコピーしました</span>
   </div>
 
-  <script src="/js/tool-mape-calc.js"></script>
+  <script src="/js/tool-mape-calc.js?v=20261203_vlan_chips"></script>
   <!-- Theme Manager Integration -->
   <script src="/js/bearded-themes.js?v=20261004_banana"></script>
   <script src="/js/theme-manager.js?v=20261004_banana"></script>

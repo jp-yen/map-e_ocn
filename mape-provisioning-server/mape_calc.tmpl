@@ -95,6 +95,48 @@ def _get_ipv4_pool_network():
     return ipaddress.IPv4Network(f"{BR_IPV4_POOL}/{mask}", strict=False)
 
 
+def _expand_ipv6_prefix(clean_ip):
+    """短縮記法や末尾コロン欠落を含む IPv6 プレフィックスをパース可能な :: 終端形式へ整形する"""
+    base = clean_ip.split('%')[0].split('/')[0]
+    if "::" in base or base.count(":") >= 7:
+        return base
+    return f"{base.rstrip(':')}::"
+
+
+def calc_psid_from_vlan(vlan_id):
+    """商用 OCN 1,008 ポート仕様の PSID (1..63) を VLAN ID から決定論的に算出する"""
+    return ((int(vlan_id) - 1) % 63) + 1
+
+
+def calc_bmr_rule_v4_net(vlan_id):
+    """BR_IPV4_POOL (/16) から VLAN ID 向けの BMR Rule IPv4 /20 ネットワークを算出する"""
+    pool_octets = _get_ipv4_pool_network().network_address.exploded.split('.')
+    v4_sub_idx = (int(vlan_id) - 1) % 16
+    octet2 = (v4_sub_idx * 16) & 0xf0
+    return ipaddress.IPv4Network(f"{pool_octets[0]}.{pool_octets[1]}.{octet2}.0/20")
+
+
+def _iter_ndp_entries(timeout=2):
+    """ip -6 neighbor show の出力をパースし (entry_ip, entry_dev, entry_mac) を順次 yield する"""
+    res = subprocess.run(["ip", "-6", "neighbor", "show"], capture_output=True, text=True, timeout=timeout)
+    if res.returncode != 0:
+        return
+    for line in res.stdout.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 4 and "dev" in parts:
+            dev_idx = parts.index("dev") + 1
+            if dev_idx >= len(parts):
+                continue
+            entry_ip = parts[0]
+            entry_dev = parts[dev_idx]
+            entry_mac = None
+            if "lladdr" in parts:
+                ll_idx = parts.index("lladdr") + 1
+                if ll_idx < len(parts):
+                    entry_mac = _normalize_mac(parts[ll_idx])
+            yield entry_ip, entry_dev, entry_mac
+
+
 def get_tunnel_dev_name(ipv4_str):
     """システム全体で共有する ip6tnl (collect metadata) トンネルデバイス名を返す"""
     return "mpe-common"
@@ -289,29 +331,19 @@ def cleanup_stale_neighbor_and_routes(mac, current_dev, current_dst_ipv6=None):
     mac_norm = _normalize_mac(mac)
 
     try:
-        res = subprocess.run(["ip", "-6", "neigh", "show"], capture_output=True, text=True)
-        if res.returncode == 0:
-            for line in res.stdout.splitlines():
-                parts = line.strip().split()
-                if len(parts) >= 5 and "lladdr" in parts and "dev" in parts:
-                    dev_idx = parts.index("dev") + 1
-                    lladdr_idx = parts.index("lladdr") + 1
-                    if dev_idx < len(parts) and lladdr_idx < len(parts):
-                        entry_ip = parts[0]
-                        entry_dev = parts[dev_idx]
-                        entry_mac = _normalize_mac(parts[lladdr_idx])
-                        if entry_mac == mac_norm and entry_dev != current_dev:
-                            r_via = subprocess.run(["ip", "-6", "route", "show", "via", entry_ip], capture_output=True, text=True)
-                            if r_via.returncode == 0:
-                                for r_line in r_via.stdout.splitlines():
-                                    r_parts = r_line.strip().split()
-                                    if r_parts:
-                                        subprocess.run(["ip", "-6", "route", "del", r_parts[0], "via", entry_ip, "dev", entry_dev],
-                                                       check=False, capture_output=True)
-                            subprocess.run(["ip", "-6", "neigh", "del", entry_ip, "dev", entry_dev],
+        for entry_ip, entry_dev, entry_mac in _iter_ndp_entries():
+            if entry_mac and entry_mac == mac_norm and entry_dev != current_dev:
+                r_via = subprocess.run(["ip", "-6", "route", "show", "via", entry_ip], capture_output=True, text=True)
+                if r_via.returncode == 0:
+                    for r_line in r_via.stdout.splitlines():
+                        r_parts = r_line.strip().split()
+                        if r_parts:
+                            subprocess.run(["ip", "-6", "route", "del", r_parts[0], "via", entry_ip, "dev", entry_dev],
                                            check=False, capture_output=True)
-                            syslog.syslog(syslog.LOG_INFO,
-                                          f"[NEIGH-CLEANUP] Deleted stale neigh {entry_ip} dev {entry_dev} for MAC {mac}")
+                subprocess.run(["ip", "-6", "neigh", "del", entry_ip, "dev", entry_dev],
+                               check=False, capture_output=True)
+                syslog.syslog(syslog.LOG_INFO,
+                              f"[NEIGH-CLEANUP] Deleted stale neigh {entry_ip} dev {entry_dev} for MAC {mac}")
     except Exception as e:
         syslog.syslog(syslog.LOG_WARNING, f"[NEIGH-CLEANUP] Failed to cleanup neigh for MAC {mac}: {e}")
 
@@ -465,8 +497,8 @@ def extract_vlan_id(clean_ip, dev=None, mac=None):
 
     # 1. 各接続方式のプレフィックス第3ヘクステット (${BASE_SUBNET}:<BASE+VLAN>:...) から逆算
     try:
-        cand = clean_ip_str if ("::" in clean_ip_str or clean_ip_str.count(":") >= 7) else f"{clean_ip_str.rstrip(':')}::"
-        exploded = ipaddress.IPv6Address(cand.split('/')[0]).exploded.split(':')
+        cand = _expand_ipv6_prefix(clean_ip_str)
+        exploded = ipaddress.IPv6Address(cand).exploded.split(':')
         base_len = len(_CFG['BASE_SUBNET'].split(':'))
         if len(exploded) > base_len:
             seg_hextet = exploded[base_len]
@@ -514,21 +546,18 @@ def extract_vlan_id(clean_ip, dev=None, mac=None):
 
     # 3. NDP テーブル (ip -6 neighbor) からインターフェースを検索
     try:
-        res = subprocess.run(["ip", "-6", "neighbor", "show"], capture_output=True, text=True, timeout=2)
-        if res.returncode == 0:
-            target_mac = _normalize_mac(mac) if mac and mac != "00:00:00:00:00:00" else None
-            for line in res.stdout.splitlines():
-                parts = line.split()
-                if len(parts) >= 4 and 'dev' in parts:
-                    nip = parts[0].split('%')[0].lower()
-                    idev = parts[parts.index('dev') + 1]
-                    if '.' in idev:
-                        vlan_cand = idev.split('.')[-1]
-                        if vlan_cand.isdigit():
-                            if nip == clean_ip_str.lower():
-                                return int(vlan_cand)
-                            if target_mac and 'lladdr' in parts and _normalize_mac(parts[parts.index('lladdr') + 1]) == target_mac:
-                                return int(vlan_cand)
+        target_mac = _normalize_mac(mac) if mac and mac != "00:00:00:00:00:00" else None
+        for entry_ip, idev, entry_mac in _iter_ndp_entries():
+            if '.' not in idev:
+                continue
+            vlan_cand = idev.split('.')[-1]
+            if not vlan_cand.isdigit():
+                continue
+            nip = entry_ip.split('%')[0].lower()
+            if nip == clean_ip_str.lower():
+                return int(vlan_cand)
+            if target_mac and entry_mac == target_mac:
+                return int(vlan_cand)
     except Exception:
         pass
 
@@ -654,24 +683,16 @@ def extract_mac_from_eui64(ipv6_addr_str):
 def get_mac_from_ndp(clean_ip=None, dev=None):
     """カーネルの IPv6 近隣探索テーブル (ip -6 neighbor show) から CE の L2 MAC アドレスを取得する"""
     try:
-        res = subprocess.run(["ip", "-6", "neighbor", "show"], capture_output=True, text=True, timeout=2)
-        if res.returncode != 0:
-            return None
         target_ip = clean_ip.split('%')[0].split('/')[0].lower() if clean_ip else None
         fallback_mac = None
-        for line in res.stdout.splitlines():
-            parts = line.split()
-            if len(parts) >= 5 and "lladdr" in parts and "dev" in parts:
-                nip = parts[0].split('%')[0].lower()
-                dev_idx = parts.index("dev") + 1
-                ll_idx = parts.index("lladdr") + 1
-                if dev_idx < len(parts) and ll_idx < len(parts):
-                    ndev = parts[dev_idx]
-                    nmac = _normalize_mac(parts[ll_idx])
-                    if target_ip and nip == target_ip:
-                        return nmac
-                    if dev and ndev == dev and not fallback_mac:
-                        fallback_mac = nmac
+        for entry_ip, ndev, nmac in _iter_ndp_entries():
+            if not nmac:
+                continue
+            nip = entry_ip.split('%')[0].lower()
+            if target_ip and nip == target_ip:
+                return nmac
+            if dev and ndev == dev and not fallback_mac:
+                fallback_mac = nmac
         return fallback_mac
     except Exception:
         return None
@@ -771,7 +792,7 @@ def _extract_mac_and_segment(clean_ip, dev):
             vlan = int(dev.split('.')[1])
             prefix_hextet = int(_CFG[base_key]) + vlan
             if is_dyn:
-                psid = ((vlan - 1) % 63) + 1
+                psid = calc_psid_from_vlan(vlan)
                 clean_ip = f"{_CFG['BASE_SUBNET']}:{prefix_hextet}:{psid:02x}00::"
             else:
                 clean_ip = f"{_CFG['BASE_SUBNET']}:{prefix_hextet}::"
@@ -793,8 +814,8 @@ def _is_slaac_mode(clean_ip, segment):
         try:
             if '/' in clean_ip:
                 return int(clean_ip.split('/')[1]) >= 64
-            cand = clean_ip if ("::" in clean_ip or clean_ip.count(":") >= 7) else f"{clean_ip}::"
-            exploded = ipaddress.IPv6Address(cand.split('/')[0]).exploded.split(':')
+            cand = _expand_ipv6_prefix(clean_ip)
+            exploded = ipaddress.IPv6Address(cand).exploded.split(':')
             base_len = len(_CFG['BASE_SUBNET'].split(':'))
             fourth_hextet = exploded[base_len + 1] if len(exploded) > base_len + 1 else "0000"
             return (int(fourth_hextet, 16) & 0x00ff) < 0x0010
@@ -820,16 +841,13 @@ def _compute_target_v4(mac, clean_ip, segment, dev=None):
                 return net.network_address, net.prefixlen, is_slaac, net.network_address
         raise PermissionError(f"Unregistered VLAN ({vlan_id}) cannot connect on fixed segment ({segment})")
 
-    pool_octets = _get_ipv4_pool_network().network_address.exploded.split('.')
     vlan_id = vlan_id or 1
 
     # BMR Rule IPv4 /20 (gen_kea_configs / validate_option94 と同一)
-    v4_sub_idx = (vlan_id - 1) % 16
-    octet2 = (v4_sub_idx * 16) & 0xf0
-    rule_v4_net = ipaddress.IPv4Network(f"{pool_octets[0]}.{pool_octets[1]}.{octet2}.0/20")
+    rule_v4_net = calc_bmr_rule_v4_net(vlan_id)
 
     # CE IPv6 から EA-bits (18bit: ビット 38〜55) を抽出
-    cand = clean_ip if ("::" in clean_ip or clean_ip.count(":") >= 7) else f"{clean_ip}::"
+    cand = _expand_ipv6_prefix(clean_ip)
     v6_net = ipaddress.IPv6Network(f"{cand}/64" if is_slaac else f"{cand}/56", strict=False)
     ea_bits = (int(v6_net.network_address) >> 72) & 0x3ffff
     v4_suffix = (ea_bits >> 6) & 0xfff
@@ -841,7 +859,7 @@ def _compute_target_v4(mac, clean_ip, segment, dev=None):
 def _compute_psid(mac, clean_ip, segment, dev=None):
     """動的接続は EA-bits 下位6bit または VLAN ID から PSID (1..63) を算出し、固定接続は 0 を返す"""
     if segment in ('slaac_dyn', 'pd_dyn', 'hgw_dyn'):
-        cand = clean_ip if ("::" in clean_ip or clean_ip.count(":") >= 7) else f"{clean_ip}::"
+        cand = _expand_ipv6_prefix(clean_ip)
         try:
             v6_net = ipaddress.IPv6Network(f"{cand}/64" if "slaac" in segment else f"{cand}/56", strict=False)
             derived_psid = (int(v6_net.network_address) >> 72) & 0x3f
@@ -851,7 +869,7 @@ def _compute_psid(mac, clean_ip, segment, dev=None):
             pass
         vlan = extract_vlan_id(clean_ip, dev=dev, mac=mac)
         if vlan and int(vlan) > 0:
-            return ((int(vlan) - 1) % 63) + 1
+            return calc_psid_from_vlan(vlan)
         return 1
     return 0
 

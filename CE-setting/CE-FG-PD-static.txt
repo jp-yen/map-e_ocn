@@ -4,7 +4,7 @@
 
 ## 1. WAN インターフェース設定 (DHCPv6-PD /56 受信)
 
-# 1-1. WAN1 で DHCPv6-PD (/56) を受信し、WAN1自身にもプロビジョニング用IPv6 (/64) を割り当てる
+# 1-1. WAN1 で DHCPv6-PD (/56) を受信する
 config system interface
     edit "wan1"
         set vdom "root"
@@ -23,14 +23,12 @@ config system interface
             # vned プロビジョニング用 (WAN自身にプレフィックスを認識させる)
             set ip6-delegated-prefix-iaid 1
             set ip6-upstream-interface "wan1"
-            # 1つ目のサブネット
-            set ip6-subnet ::1/64
+            # 1つ目のサブネット → ここに PD で取得したグローバルアドレスを付けてはいけない
         end
     next
 end
 
 # 1-2. (任意) 取得した /56 から Loopback へ別の /64 を切り出して割り当てる場合
-# ※ wan1 で 1つ目のサブネット (::1/64) を使用しているため、Loopback は 2つ目以降を指定します
 # LAN へ IPv6 を流す例です。ループバックに IPv6 が必要な訳ではありません。
 config system interface
     edit "loopback-pd1"
@@ -42,8 +40,8 @@ config system interface
             set ip6-allowaccess ping
             set ip6-delegated-prefix-iaid 1
             set ip6-upstream-interface "wan1"
-            # 2つ目のサブネット
-            set ip6-subnet ::1:0:0:0:1/64
+            # 1つ目のサブネット
+            set ip6-subnet ::1/64
         end
     next
     edit "loopback-pd2"
@@ -55,16 +53,17 @@ config system interface
             set ip6-allowaccess ping
             set ip6-delegated-prefix-iaid 1
             set ip6-upstream-interface "wan1"
-            # 3つ目のサブネット
+            # 2つ目のサブネット
             set ip6-subnet ::2:0:0:0:1/64
         end
     next
 end
 
 
-## 2. MAP-E プロビジョニング用 CA 証明書の登録 (検証環境用)
+## 2. MAP-E プロビジョニング用 オレオレ証明書の登録 (検証環境用・有効期限1か月)
 
-# サーバー側で生成された CA 証明書 (mape-provisioning-server/server.crt) をインポート
+# サーバー側で生成されたオレオレ証明書 (mape-provisioning-server/server.crt) をインポート
+# ※ Web ダッシュボード (http://<ホストIP>:1600) の「🔐 FortiGate オレオレ証明書」ボタンからもワンクリックでコピー可能です
 config vpn certificate ca
     edit "test_OCN_MAP_E_CA"
         set ca "-----BEGIN CERTIFICATE-----
@@ -140,3 +139,24 @@ diagnose test application vned 99
 # PING 100.127.255.255 (100.127.255.255): 56 data bytes
 # 64 bytes from 100.127.255.255: icmp_seq=0 ttl=64 time=0.5 ms
 # 64 bytes from 100.127.255.255: icmp_seq=1 ttl=64 time=0.4 ms
+
+デバッグ開始
+diagnose debug application vned -1
+diagnose debug enable
+
+MAP-E 接続を開始
+diagnose test application vned 99
+
+
+デバッグ停止
+diagnose debug disable
+diagnose debug reset
+
+
+再プロビジョニング
+config system vne-interface
+    edit "vne.wan1"
+        unset bmr-hostname
+    next
+end
+diagnose test application vned 99

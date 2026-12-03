@@ -1,0 +1,103 @@
+body {
+  background: var(--bg-main, #0b0f19);
+  color: var(--text-main, #e2e8f0);
+  font-family: 'Inter', sans-serif;
+  margin: 0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  box-sizing: border-box;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.title {
+  font-family: 'Outfit', sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-strong, #fff);
+}
+
+.form-row {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.input-host {
+  flex: 1;
+  background: var(--bg-input, #1e293b);
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: var(--text-strong, #fff);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  outline: none;
+}
+
+.input-host:focus {
+  border-color: #6366f1;
+}
+
+.select-cnt {
+  background: var(--bg-input, #1e293b);
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--text-strong, #fff);
+  font-size: 13px;
+  outline: none;
+}
+
+.btn-exec {
+  background: #6366f1;
+  border: none;
+  color: var(--text-strong, #fff);
+  padding: 10px 20px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background 0.2s;
+}
+
+.btn-exec:hover {
+  background: #4f46e5;
+}
+
+.btn-exec:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.terminal-box {
+  flex: 1;
+  background: var(--bg-input, #020617);
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+  border-radius: 10px;
+  padding: 16px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  color: var(--accent-cyan, #38bdf8);
+  overflow-y: auto;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+.status-text {
+  font-size: 12px;
+  color: var(--text-muted, #94a3b8);
+}
