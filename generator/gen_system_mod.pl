@@ -112,9 +112,12 @@ sub generate_interfaces {
         }
     }
 
-    my $mape_dns_ip  = $c->{mape_dns_ip};
-    my $mape_prov_ip = $c->{mape_prov_ip};
-    my $mape_ntp_ip  = $c->{mape_ntp_ip};
+    my $mape_dns_ip      = $c->{mape_dns_ip};
+    my $mape_prov_ip     = $c->{mape_prov_ip};
+    my $mape_ntp_ip      = $c->{mape_ntp_ip};
+    my $ocn_ipv6_dns_ips = defined($c->{ocn_ipv6_dns_ips})
+        ? $c->{ocn_ipv6_dns_ips}
+        : '2001:380:0:104::8 2001:380:0:4::8';
     my $br_ipv6      = calc_br_ipv6(
         br_ipv6      => $c->{br_ipv6},
         br_prefix    => $c->{br_prefix},
@@ -125,7 +128,7 @@ sub generate_interfaces {
     print "# Services & Provisioning Network\n";
     print "# =============================================================================\n";
     _iface_br($br_if, $br_ipv4_addr, $br_ipv6);
-    _iface_prov($prov_if, $mape_dns_ip, $mape_prov_ip, $mape_ntp_ip);
+    _iface_prov($prov_if, $mape_dns_ip, $mape_prov_ip, $mape_ntp_ip, $ocn_ipv6_dns_ips);
 }
 
 # ---------------------------------------------------------------------------
@@ -235,13 +238,26 @@ sub _iface_br {
 # _iface_prov: プロビジョニング用 dummy インターフェース stanza を出力
 # ---------------------------------------------------------------------------
 sub _iface_prov {
-    my ($prov_if, $mape_dns_ip, $mape_prov_ip, $mape_ntp_ip) = @_;
+    my ($prov_if, $mape_dns_ip, $mape_prov_ip, $mape_ntp_ip, $ocn_ipv6_dns_ips) = @_;
+    my %seen;
+    for my $addr ($mape_dns_ip, $mape_prov_ip, $mape_ntp_ip) {
+        next unless defined $addr && $addr ne '';
+        (my $ip = $addr) =~ s{/\d+$}{};
+        $seen{$ip} = 1;
+    }
+
     print "auto $prov_if\n";
     print "iface $prov_if inet6 manual\n";
     print "    pre-up ip link add $prov_if type dummy || true\n";
     print "    post-up ip -6 addr add $mape_dns_ip/128 dev $prov_if || true\n"  if $mape_dns_ip;
     print "    post-up ip -6 addr add $mape_prov_ip/128 dev $prov_if || true\n" if $mape_prov_ip;
     print "    post-up ip -6 addr add $mape_ntp_ip/128 dev $prov_if || true\n"  if $mape_ntp_ip;
+    for my $tok (split /\s+/, ($ocn_ipv6_dns_ips // '')) {
+        next if $tok eq '';
+        (my $ip = $tok) =~ s{/\d+$}{};
+        next if $seen{$ip}++;
+        print "    post-up ip -6 addr add ${ip}/128 dev $prov_if || true\n";
+    }
     print "    post-down ip link del $prov_if || true\n";
 }
 

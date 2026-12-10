@@ -13,6 +13,7 @@
 # 3. 走査自体を完全にスキップするディレクトリ（巨大・生成物・外部リポジトリ）
 bearded-theme/
 tools/node_modules/
+playwright/node_modules/
 web-dashboard/__pycache__/
 web-dashboard/data/
 bind/dynamic/

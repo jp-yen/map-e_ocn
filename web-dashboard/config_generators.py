@@ -90,6 +90,8 @@ def generate_map_e_conf_content(staging_data: Dict[str, Any], original_content: 
         f'MAPE_NTP_IP="{g("MAPE_NTP_IP", "${MAPE_PROV_PREFIX}::123")}"\n',
         f'MAPE_PROV_IP="{g("MAPE_PROV_IP", "${MAPE_PROV_PREFIX}::ff")}"\n',
         f'MAPE_DOMAIN_SEARCH="{g("MAPE_DOMAIN_SEARCH", "map.ocn.ad.jp")}"\n\n',
+        "# OCN 商用 IPv6 DNS 模擬アドレス (dummy1 に /128 付与し既存 BIND9 で応答; 空欄で無効化)\n",
+        f'OCN_IPV6_DNS_IPS="{g("OCN_IPV6_DNS_IPS", "2001:380:0:104::8 2001:380:0:4::8")}"\n\n',
         "# --- 1. ひかり電話無し動的 IPv4 SLAAC WAN ---\n",
         f'SLAAC_BR_BASE="{g("SLAAC_BR_BASE", "1000")}"\n\n',
         "# --- 2. ひかり電話あり動的 IPv4 DHCPv6-PD ---\n",

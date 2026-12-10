@@ -9,15 +9,33 @@
 let ipoeEditMode = 'table'; // 'table' or 'csv'
 let configDragState = { scope: null, fromIdx: null, placeAfter: false };
 
-function buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans) {
-  const configuredSet = new Set(configuredVlans.map(v => v.vlan));
-  let optionsHtml = `<option value=""${!currentVlan ? ' selected' : ''}>-- IPoE VLANを選択 --</option>`;
+function normalizeStaticVlanValue(val) {
+  const trimmed = String(val ?? '').trim();
+  if (!trimmed) return '';
+  return /^\d+$/.test(trimmed) ? String(parseInt(trimmed, 10)) : trimmed;
+}
+
+function buildUsedStaticVlanSet(list) {
+  const usedSet = new Set();
+  (list || []).forEach(entry => {
+    const v = normalizeStaticVlanValue(entry?.vlan);
+    if (v) usedSet.add(v);
+  });
+  return usedSet;
+}
+
+function buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans, usedVlanSet = new Set()) {
+  const normCurrent = normalizeStaticVlanValue(currentVlan);
+  const configuredNormalizedSet = new Set(configuredVlans.map(v => normalizeStaticVlanValue(v.vlan)));
+  let optionsHtml = `<option value=""${!normCurrent ? ' selected' : ''}>-- 空欄 (未選択) --</option>`;
   configuredVlans.forEach(({ vlan, type: vType }) => {
-    const isSel = (vlan === currentVlan);
+    const normVlan = normalizeStaticVlanValue(vlan);
+    if (normVlan !== normCurrent && usedVlanSet.has(normVlan)) return;
+    const isSel = (normVlan === normCurrent);
     optionsHtml += `<option value="${escapeHtml(vlan)}"${isSel ? ' selected' : ''}>${escapeHtml(vlan)} (${escapeHtml(vType)})</option>`;
   });
-  if (currentVlan && !configuredSet.has(currentVlan)) {
-    optionsHtml += `<option value="${escapeHtml(currentVlan)}" selected>${escapeHtml(currentVlan)} (VLAN未定義)</option>`;
+  if (normCurrent && !configuredNormalizedSet.has(normCurrent)) {
+    optionsHtml += `<option value="${escapeHtml(normCurrent)}" selected>${escapeHtml(normCurrent)} (VLAN未定義)</option>`;
   }
   return optionsHtml;
 }
@@ -25,16 +43,21 @@ function buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans) {
 function updateStaticIPVlanSelects() {
   const list = currentConfigStaging?.ipoe_common?.static_ips || [];
   const configuredVlans = getConfiguredStaticIPVlans();
-  const vlanInfoMap = new Map(configuredVlans.map(v => [v.vlan, v]));
+  const vlanInfoMap = new Map(configuredVlans.map(v => [normalizeStaticVlanValue(v.vlan), v]));
+  const usedVlanSet = buildUsedStaticVlanSet(list);
   const selects = document.querySelectorAll('.ipoe-static-vlan-select');
   selects.forEach(selectEl => {
     const idx = parseInt(selectEl.getAttribute('data-static-idx'), 10);
     const item = list[idx] || {};
-    const currentVlan = String(item.vlan || selectEl.value || '').trim();
-    const optionsHtml = buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans);
+    const rawVlan = (item.vlan !== undefined && item.vlan !== null) ? item.vlan : selectEl.value;
+    const currentVlan = normalizeStaticVlanValue(rawVlan);
+    const optionsHtml = buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans, usedVlanSet);
     if (selectEl.innerHTML !== optionsHtml) {
       selectEl.innerHTML = optionsHtml;
-      selectEl.value = currentVlan;
+    }
+    const targetDomVal = currentVlan ? (vlanInfoMap.get(currentVlan)?.vlan ?? currentVlan) : '';
+    if (selectEl.value !== targetDomVal) {
+      selectEl.value = targetDomVal;
     }
     const ipInput = document.querySelector(`.ipoe-static-ip-input[data-static-ip-idx="${idx}"]`);
     if (ipInput) {
@@ -349,10 +372,11 @@ function renderStaticIPTable(type, list) {
     tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-faint); padding:12px;">固定 IP / 回線備考の登録はありません。「＋ 回線追加」または「CSV編集モード」から登録できます。</td></tr>`;
   } else {
     const configuredVlans = getConfiguredStaticIPVlans();
-    const vlanInfoMap = new Map(configuredVlans.map(v => [v.vlan, v]));
+    const vlanInfoMap = new Map(configuredVlans.map(v => [normalizeStaticVlanValue(v.vlan), v]));
+    const usedVlanSet = buildUsedStaticVlanSet(list);
     tbody.innerHTML = list.map((item, idx) => {
-      const currentVlan = String(item.vlan || '').trim();
-      const optionsHtml = buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans);
+      const currentVlan = normalizeStaticVlanValue(item.vlan);
+      const optionsHtml = buildStaticIPVlanOptionsHtml(currentVlan, configuredVlans, usedVlanSet);
       const isDynamicVlan = Boolean(vlanInfoMap.get(currentVlan)?.isDynamic);
       const displayIp = (item.ip && item.ip !== '-') ? item.ip : '';
       const ipDisabledAttr = isDynamicVlan

@@ -5,6 +5,7 @@ map-e.conf、pppoe.conf、map-e-static-ip.conf、ddns.conf の読み込み、
 ステージング管理、ファイル書き出し、およびホスト・コンテナ反映を統括する。
 """
 
+import copy
 import datetime
 import glob
 import json
@@ -176,6 +177,7 @@ class ConfigManager:
                 "MAPE_NTP_IP": raw.get("MAPE_NTP_IP", "${MAPE_PROV_PREFIX}::123"),
                 "MAPE_PROV_IP": raw.get("MAPE_PROV_IP", "${MAPE_PROV_PREFIX}::ff"),
                 "MAPE_DOMAIN_SEARCH": raw.get("MAPE_DOMAIN_SEARCH", "map.ocn.ad.jp"),
+                "OCN_IPV6_DNS_IPS": raw.get("OCN_IPV6_DNS_IPS", "2001:380:0:104::8 2001:380:0:4::8"),
                 "static_ips": all_static,
             },
             "slaac": {
@@ -226,26 +228,50 @@ class ConfigManager:
         )
 
     @classmethod
-    def get_staging_config(cls) -> Dict[str, Any]:
+    def get_staging_config(cls, live_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """ステージングファイルがあれば読み込み、なければライブ設定を返す"""
         if os.path.exists(cls.STAGING_CONF_PATH):
             try:
                 with open(cls.STAGING_CONF_PATH, "r", encoding="utf-8") as f:
                     stg = json.load(f)
                     if "NAT_ENABLED" not in stg.get("low_layer", {}):
-                        live = cls.get_live_config()
+                        live = live_config if live_config is not None else cls.get_live_config()
                         stg.setdefault("low_layer", {})["NAT_ENABLED"] = live.get("low_layer", {}).get("NAT_ENABLED", "0")
                     return stg
             except Exception:
                 pass
-        return cls.get_live_config()
+        return copy.deepcopy(live_config) if live_config is not None else cls.get_live_config()
 
     @classmethod
-    def has_pending_changes(cls) -> bool:
+    def has_pending_changes(
+        cls,
+        live: Optional[Dict[str, Any]] = None,
+        staging: Optional[Dict[str, Any]] = None,
+    ) -> bool:
         """未反映の変更（ステージングとライブの差分）が存在するか判定する"""
-        if not os.path.exists(cls.STAGING_CONF_PATH):
+        if staging is None and not os.path.exists(cls.STAGING_CONF_PATH):
             return False
-        return json.dumps(cls.get_live_config(), sort_keys=True) != json.dumps(cls.get_staging_config(), sort_keys=True)
+        live_data = live if live is not None else cls.get_live_config()
+        staging_data = staging if staging is not None else cls.get_staging_config(live_config=live_data)
+        return json.dumps(live_data, sort_keys=True) != json.dumps(staging_data, sort_keys=True)
+
+    @classmethod
+    def get_config_bundle(cls) -> Dict[str, Any]:
+        """live / staging / has_pending_changes を二重パースせずに一括取得する"""
+        live = cls.get_live_config()
+        if not os.path.exists(cls.STAGING_CONF_PATH):
+            return {
+                "live": live,
+                "staging": live,
+                "has_pending_changes": False,
+            }
+        staging = cls.get_staging_config(live_config=live)
+        has_pending = cls.has_pending_changes(live=live, staging=staging)
+        return {
+            "live": live,
+            "staging": staging,
+            "has_pending_changes": has_pending,
+        }
 
     @classmethod
     def save_staging(cls, data: Dict[str, Any]) -> bool:

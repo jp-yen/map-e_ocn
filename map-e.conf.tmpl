@@ -59,6 +59,9 @@ MAPE_NTP_IP="${MAPE_PROV_PREFIX}::123"
 MAPE_PROV_IP="${MAPE_PROV_PREFIX}::ff"
 MAPE_DOMAIN_SEARCH="map.ocn.ad.jp"
 
+# OCN 商用 IPv6 DNS 模擬アドレス (dummy1 に /128 付与し既存 BIND9 で応答; 空欄で無効化)
+OCN_IPV6_DNS_IPS="2001:380:0:104::8 2001:380:0:4::8"
+
 # --- 1. ひかり電話無し動的 IPv4 SLAAC WAN ---
 SLAAC_BR_BASE="1000"
 

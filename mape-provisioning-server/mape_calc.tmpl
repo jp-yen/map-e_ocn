@@ -39,8 +39,8 @@ HGW_VLANS            = "${HGW_VLANS}"
 HGW_FIX_VLANS        = "${HGW_FIX_VLANS}"
 
 # 固定IPマッピング / DDNS設定ファイル。Makefileのinstallルールと同じパスに揃える。
-STATIC_IP_CONF_PATH = "/etc/map-e-static-ip.conf"
-DDNS_CONF_PATH      = "/etc/ddns.conf"
+STATIC_IP_CONF_PATH = os.environ.get("STATIC_IP_CONF", "/etc/map-e-static-ip.conf")
+DDNS_CONF_PATH      = os.environ.get("DDNS_CONF", "/etc/ddns.conf")
 KEA_LEASE_FILE      = "/var/lib/kea/kea-leases6.csv"
 
 _CFG = {
@@ -176,9 +176,11 @@ def ensure_mape_pbr_and_nft():
         syslog.syslog(syslog.LOG_WARNING, f"[PBR-INIT] Failed to ensure ip rules: {e}")
 
     try:
+        pool_cidr = str(_get_ipv4_pool_network())
         chk_nft = subprocess.run(["nft", "list", "table", "ip", "mape_ap"], capture_output=True, text=True)
-        if chk_nft.returncode != 0:
-            pool_cidr = str(_get_ipv4_pool_network())
+        if chk_nft.returncode != 0 or f"ip daddr {pool_cidr} jump classify_psid" not in chk_nft.stdout:
+            if chk_nft.returncode == 0:
+                subprocess.run(["nft", "delete", "table", "ip", "mape_ap"], check=False, capture_output=True)
             nft_script = f"""
 table ip mape_ap {{
     chain classify_psid {{
@@ -198,7 +200,7 @@ table ip mape_ap {{
 """
             nft_res = subprocess.run(["nft", "-f", "-"], input=nft_script, text=True, capture_output=True)
             if nft_res.returncode == 0:
-                syslog.syslog(syslog.LOG_INFO, "[NFT-INIT] Configured nftables table ip mape_ap for A+P demux")
+                syslog.syslog(syslog.LOG_INFO, f"[NFT-INIT] Configured nftables table ip mape_ap for A+P demux ({pool_cidr})")
             else:
                 syslog.syslog(syslog.LOG_WARNING, f"[NFT-INIT] nftables setup warning: {nft_res.stderr.strip()}")
         _NFT_PBR_INITIALIZED = True

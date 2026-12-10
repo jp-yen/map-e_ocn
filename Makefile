@@ -20,7 +20,7 @@ REQUIRED_PACKAGES := python3 openssl bind9-dnsutils radvd chrony nftables
 
 .DEFAULT_GOAL := help
 .PHONY: help all clean generate check validate install packages archive check-root check-user \
-        generate_ddns_zones update_syslog check_config web-dashboard up down tunnels
+        generate_ddns_zones update_syslog ensure_cert check_config web-dashboard up down tunnels
 
 $(CONFIG_FILE): map-e.conf.tmpl
 	@if [ ! -f $(CONFIG_FILE) ]; then \
@@ -120,7 +120,7 @@ help:
 
 all: generate
 
-generate: check-user check_config $(TARGETS) generate_ddns_zones update_syslog
+generate: check-user check_config ensure_cert $(TARGETS) generate_ddns_zones update_syslog
 	@echo "Successfully generated all configuration files."
 
 generate_ddns_zones:
@@ -244,15 +244,21 @@ mape-provisioning-server/mape-provisioning-server: GEN_MODE        = provisionin
 mape-provisioning-server/mape-provisioning-server: mape-provisioning-server/mape-provisioning-server.tmpl
 mape-provisioning-server/mape-provisioning-server: GEN_CHMOD_AFTER = 1
 
-mape-provisioning-server/server.crt mape-provisioning-server/server.key:
+$(CERT_TARGETS): ensure_cert
+
+ensure_cert:
 	@mkdir -p mape-provisioning-server
-	@if [ ! -f mape-provisioning-server/server.key ] || [ ! -f mape-provisioning-server/server.crt ]; then \
+	@if [ ! -f mape-provisioning-server/server.key ] || [ ! -f mape-provisioning-server/server.crt ] || ! openssl x509 -checkend 0 -noout -in mape-provisioning-server/server.crt >/dev/null 2>&1; then \
 	    echo "Generating ECDSA self-signed certificate (prime256v1, 365 days) for *.ocn.ad.jp, *.map.ocn.ad.jp..."; \
 	    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout mape-provisioning-server/server.key -out mape-provisioning-server/server.crt \
 	        -days 365 -nodes \
 	        -subj "/C=JP/ST=Tokyo/L=Tokyo/O=OCN/CN=rule.map.ocn.ad.jp" \
 	        -addext "subjectAltName=DNS:rule.map.ocn.ad.jp,DNS:*.map.ocn.ad.jp,DNS:*.ocn.ad.jp,DNS:ocn.ad.jp"; \
 	    chmod 600 mape-provisioning-server/server.key; \
+	    if command -v docker >/dev/null 2>&1 && docker ps -q -f name='^/mape-provisioning-server$$' | grep -q .; then \
+	        echo "Restarting mape-provisioning-server container to load renewed certificate..."; \
+	        docker restart mape-provisioning-server >/dev/null || true; \
+	    fi; \
 	fi
 
 clean:
@@ -364,6 +370,8 @@ install: check-root check_config
 	echo "Installing MAP-E tunnel pre-registration (mape-tunnel-sync)..."; \
 	install -d -o root -g root -m 755 /usr/local/lib/mape-e; \
 	install -o root -g root -m 644 mape-provisioning-server/mape_calc /usr/local/lib/mape-e/mape_calc; \
+	if [ -f map-e-static-ip.conf ]; then install -o root -g root -m 644 map-e-static-ip.conf /etc/map-e-static-ip.conf; fi; \
+	if [ -f ddns.conf ]; then install -o root -g root -m 644 ddns.conf /etc/ddns.conf; fi; \
 	install -o root -g root -m 755 system/mape-tunnel-sync /usr/local/sbin/mape-tunnel-sync; \
 	install -o root -g root -m 644 system/mape-tunnel-sync.service /etc/systemd/system/mape-tunnel-sync.service; \
 	systemctl daemon-reload 2>/dev/null || true; \
@@ -375,6 +383,7 @@ install: check-root check_config
 	if command -v docker >/dev/null 2>&1 && [ -f docker-compose.yml ]; then \
 	    echo "Building and starting containers via docker compose..."; \
 	    docker compose up -d --build; \
+	    docker exec bind9 rndc reconfig >/dev/null 2>&1 || true; \
 	fi; \
 	echo "Successfully installed host network settings and deployed Docker containers."
 
@@ -382,7 +391,7 @@ tunnels: check-root
 	@if [ ! -x system/mape-tunnel-sync ] || [ ! -f mape-provisioning-server/mape_calc ]; then \
 	    echo "Error: system/mape-tunnel-sync がありません。先に 'make generate' を実行してください。" >&2; exit 1; \
 	fi
-	@MAPE_CALC=$(CURDIR)/mape-provisioning-server/mape_calc system/mape-tunnel-sync --interfaces /etc/network/interfaces
+	@MAPE_CALC=$(CURDIR)/mape-provisioning-server/mape_calc STATIC_IP_CONF=$(CURDIR)/map-e-static-ip.conf system/mape-tunnel-sync --interfaces /etc/network/interfaces
 
 web-dashboard: check-user
 	@if [ ! -f docker-compose.yml ]; then $(MAKE) generate; fi

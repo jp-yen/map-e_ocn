@@ -1,0 +1,19 @@
+172.16.16.16/29 が割り当てられる場合
+
+interface Tunnel0.0
+  tunnel mode map-e ocn-fixed   👈 /28, /29 などでは ocn-fixed でないといけない
+  ip unnumbered Loopback0.0     👈 サブネットの場合は ip unnumberd として、他のインターフェースへ割り当てられたアドレスを付与する 
+  ip tcp adjust-mss auto
+  ip napt enable                👈 napt コマンドはこちちら
+  ip napt hairpinning           👈 内部から自分のグローバル IP へアクセスしたときの折り返しを許可
+  ip napt static Tunnel0.0 1    👈 ping に応答するなら必要
+  no shutdown
+
+ip route default Tunnel0.0      👈 忘れない！
+
+interface Loopback0.0
+  ip address 172.16.16.17/29    👈 unnumberd で割り当てたられたインターフェースでは正しいIPアドレス、マスクを指定する
+
+interface Loopback0.0
+  ip address 172.16.16.16/32    👈 loopback ならこういうことも可能だけど、まぁやらない。
+

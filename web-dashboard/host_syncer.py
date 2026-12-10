@@ -186,11 +186,13 @@ def run_mape_tunnel_sync(workspace_dir: str, logs: Optional[List[str]] = None) -
     """生成済みの mape_calc / mape-tunnel-sync を用いて MAP-E 事前登録トンネル経路 (proto 250) を同期する"""
     mape_calc_src = os.path.join(workspace_dir, "mape-provisioning-server", "mape_calc")
     tunnel_sync_src = os.path.join(workspace_dir, "system", "mape-tunnel-sync")
+    static_ip_conf = os.path.join(workspace_dir, "map-e-static-ip.conf")
     if not (os.path.isfile(mape_calc_src) and os.path.isfile(tunnel_sync_src)):
         return False
     ret_t, out_t, err_t = run_cmd(
-        ["env", f"MAPE_CALC={mape_calc_src}", "python3", tunnel_sync_src],
+        ["env", f"MAPE_CALC={mape_calc_src}", f"STATIC_IP_CONF={static_ip_conf}", "python3", tunnel_sync_src],
         timeout=20,
+        cwd=workspace_dir,
         privileged=True,
     )
     if logs is not None:

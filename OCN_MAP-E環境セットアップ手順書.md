@@ -25,6 +25,7 @@
 | | `BASE_SUBNET` | `5f00:3aa` | 基幹 IPv6 プレフィックス (/32固定) |
 | | `BR_IPV4_POOL` | `198.51.0.0/16` | **CEへ払い出す動的 IPv4 プール（アドレス衝突防止のため /16 固定）** |
 | | `BR_IPV4_ADDR` | `192.0.2.1` | BR IPv4 アドレス (RFC 5737 TEST-NET-1) |
+| | `OCN_IPV6_DNS_IPS` | `2001:380:0:104::8 2001:380:0:4::8` | OCN 商用 IPv6 DNS 模擬アドレス（`dummy1` に `/128` 付与し、既存 BIND9 コンテナで応答・フォワーディング） |
 | **方式別 VLAN** | `SLAAC_DYN_VLANS` | `101 102` | ① SLAAC動的用 VLAN（代表接続例: VLAN `101`、1VLAN 1台収容） |
 | | `PD_DYN_VLANS` | `103 104` | ② DHCPv6-PD動的用 VLAN（代表接続例: VLAN `103`、1VLAN 1台収容） |
 | | `SLAAC_FIX_VLANS` | `105` | ③ SLAAC固定用 VLAN（代表接続例: VLAN `105`、1VLAN 1台収容） |
@@ -286,6 +287,10 @@ sudo make install
 #### 4. BIND9 動的ゾーンと DDNS (RFC 2136) 自動登録
 - `ddns.conf` や `bind/` 設定ファイルに定義されたドメイン（例: `p-ns.flets-west.jp` 等）のゾーンファイルは、`make generate` 時に `bind/dynamic/db.<domain>` として自動作成されます。
 - CE 接続時にプロビジョニングサーバーや Kea フック経由で TSIG 認証を用いた DDNS（RFC 2136）動的更新が行われ、IPv6 / IPv4 レコードが自動登録されます。
+
+#### 5. OCN 商用 IPv6 DNS の疑似提供 (`dummy1` + BIND9)
+- プロビジョニング用仮想インターフェース `dummy1`（`PROV_IF`）には、検証用 DNS アドレス（`MAPE_DNS_IP`）に加えて OCN 本番の IPv6 DNS アドレス（`OCN_IPV6_DNS_IPS`：既定で `2001:380:0:104::8/128` と `2001:380:0:4::8/128`）が永続設定として付与されます。
+- `bind9` コンテナはホストネットワーク上で `listen-on-v6 { any; };` かつ外部フォワーディング（`SYSTEM_DNS` 宛）有効で稼働しているため、CE ルーター側に本番用の静的 IPv6 DNS 設定（`ipv6 name-server 2001:380:0:104::8` / `2001:380:0:4::8`）が残っていてもタイムアウトせず、`rule.map.ocn.ad.jp` の名前解決および外部ドメインのフォワーディングが即座に応答されます（不要な場合は `map-e.conf` で `OCN_IPV6_DNS_IPS=""` とすることで無効化可能）。
 
 ---
 

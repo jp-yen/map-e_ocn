@@ -102,6 +102,16 @@ def load_mape_calc():
             spec = importlib.util.spec_from_loader("mape_calc", SourceFileLoader("mape_calc", path))
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
+            static_candidates = [
+                os.environ.get("STATIC_IP_CONF", ""),
+                os.path.join(os.path.dirname(os.path.realpath(path)), "..", "map-e-static-ip.conf"),
+                os.path.join(here, "..", "map-e-static-ip.conf"),
+                getattr(mod, "STATIC_IP_CONF_PATH", "/etc/map-e-static-ip.conf"),
+            ]
+            for spath in static_candidates:
+                if spath and os.path.isfile(spath):
+                    mod.STATIC_IP_CONF_PATH = spath
+                    break
             return mod
     sys.exit("[mape-tunnel-sync] ERROR: mape_calc not found (set MAPE_CALC=/path/to/mape_calc)")
 

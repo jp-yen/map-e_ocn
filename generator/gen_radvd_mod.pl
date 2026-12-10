@@ -123,7 +123,7 @@ sub _print_radvd_block {
             $hextet4 = sprintf(":%02x00", $psid);
         }
         print "    AdvManagedFlag off;\n";
-        print "    AdvOtherConfigFlag off;\n\n";
+        print "    AdvOtherConfigFlag on;\n\n";
         print "    # SLAAC用プレフィックス配布 (動的は第4ヘクステットに PSID を埋め込み 1,008 ポート EA-bits に整合)\n";
         print "    prefix ${prefix}${hextet4}::/64\n";
         print "    {\n";
@@ -172,7 +172,7 @@ my %config = (
     hgw_fix_vlans       => $ENV{HGW_FIX_VLANS},
     hgw_fix_br_base     => $ENV{HGW_FIX_BR_BASE},
     mape_dns_ip         => $ENV{MAPE_DNS_IP},
-    domain              => $ENV{DOMAIN},
+    domain              => $ENV{MAPE_DOMAIN_SEARCH} || $ENV{DOMAIN},
 );
 
 generate_radvd(\%config);
