@@ -15,6 +15,7 @@ bearded-theme/
 tools/node_modules/
 playwright/node_modules/
 web-dashboard/__pycache__/
+mape-provisioning-server/__pycache__/
 web-dashboard/data/
 bind/dynamic/
 pppoe/srv-*/
@@ -63,6 +64,8 @@ pppoe/srv-*/
 # --- mape-provisioning-server ---
 !mape-provisioning-server/Dockerfile
 !mape-provisioning-server/*.tmpl
+!mape-provisioning-server/*.py
+mape-provisioning-server/mape_env.py
 
 # --- nat ---
 !nat/Dockerfile
@@ -90,6 +93,7 @@ pppoe/srv-*/
 # --- tools ---
 !tools/package.json
 !tools/*.mjs
+!tools/*.py
 
 # --- web-dashboard ---
 !web-dashboard/Dockerfile

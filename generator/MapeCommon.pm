@@ -30,6 +30,7 @@ our @EXPORT_OK = qw(
     build_vlan_segments
     find_template
     load_conf_file
+    resolve_static_ip_conf
     load_static_ips
     render_template_file
     check_required_vars
@@ -338,6 +339,24 @@ sub find_template {
 }
 
 # ---------------------------------------------------------------------------
+# map-e-static-ip.conf の探索パス解決
+#   1. 環境変数 $ENV{STATIC_IP_CONF}
+#   2. $script_dir/../map-e-static-ip.conf
+#   3. /etc/map-e-static-ip.conf
+# ---------------------------------------------------------------------------
+sub resolve_static_ip_conf {
+    my ($script_dir) = @_;
+    my @candidates;
+    push @candidates, $ENV{STATIC_IP_CONF} if defined $ENV{STATIC_IP_CONF} && $ENV{STATIC_IP_CONF} ne '';
+    push @candidates, "$script_dir/../map-e-static-ip.conf" if defined $script_dir && $script_dir ne '';
+    push @candidates, "/etc/map-e-static-ip.conf";
+    foreach my $path (@candidates) {
+        return $path if -f $path;
+    }
+    return undef;
+}
+
+# ---------------------------------------------------------------------------
 # map-e-static-ip.conf の読み込み
 #   書式: <VLAN番号>,<IP>[/<mask>] [,<コメント>]
 #   戻り値: VLAN番号 (整数) -> { ip => IPv4アドレス, mask => マスク長 } のハッシュ
@@ -345,7 +364,7 @@ sub find_template {
 sub load_static_ips {
     my ($file) = @_;
     my %map;
-    if (-f $file) {
+    if (defined $file && -f $file) {
         open my $fh, '<', $file or die "Cannot open $file: $!";
         while (<$fh>) {
             chomp;

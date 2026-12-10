@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # =============================================================================
-# mape-tunnel-sync : MAP-E トンネル経路の事前一括登録 / 不要経路の自動削除
-#   (mape-provisioning-server/mape-tunnel-sync.tmpl -> gen_mape_mod.pl tunnel_sync
-#    -> system/mape-tunnel-sync -> /usr/local/sbin/mape-tunnel-sync)
+# mape_tunnel_sync.py : MAP-E トンネル経路の事前一括登録 / 不要経路の自動削除
+#   (mape-provisioning-server/mape_tunnel_sync.py -> /usr/local/sbin/mape-tunnel-sync)
 #
 # ■ 目的
 #   YAMAHA RTX 等の「プロビジョニングサーバーへアクセスせず、内蔵ルールで自律的に
@@ -10,56 +9,28 @@
 #   (mape_calc.setup_tunnel_route) が発火しない。そこで map-e.conf の VLAN 定義から
 #   CE が使用する IPv4 / CE IPv6 を決定論的に算出し、BR カーネルへ事前登録する。
 #
-# ■ 処理内容 (冪等。何度実行しても同じ結果になる)
-#   1. MAP-E 用 VLAN インターフェースの IPv6 アドレス整合
-#        /etc/network/interfaces に記載されたアドレスのみを残し、過去の VLAN 割当
-#        (接続方式変更前) で付与された古いグローバルアドレスを削除する。
-#   2. トンネルデバイス mpe-common の作成 (MAP-E VLAN が 1 つも無ければ削除)
-#   3. 決定論的に算出可能な全セグメントのトンネル経路を事前登録 (proto 250)
-#        ① SLAAC動的   : RA /64        (BASE:<SLAAC_BR_BASE+VLAN>:<PSID>00::/64)
-#        ② PD動的      : DHCPv6-PD /56 (BASE:<PD_POOL+VLAN>:<PSID>00::/56)
-#        ③ SLAAC固定   : RA /64        (BASE:<SLAAC_FIX_BR_PREFIX+VLAN>::/64) ※map-e-static-ip.conf登録VLAN
-#        ④ PD固定      : DHCPv6-PD /56 (BASE:<PD_FIX_POOL+VLAN>::/56)         ※map-e-static-ip.conf登録VLAN
-#        ⑤ HGW動的     : RA /64        (BASE:<HGW_BR_BASE+VLAN>:<PSID>00::/64)
-#                        DHCPv6-PD /60 (BASE:<HGW_BR_BASE+VLAN>:<PSID>10::/60)
-#        ⑥ HGW固定     : RA /64        (BASE:<HGW_FIX_BR_BASE+VLAN>::/64)     ※map-e-static-ip.conf登録VLAN
-#                        DHCPv6-PD /60 (BASE:<HGW_FIX_BR_BASE+VLAN>:10::/60)  ※map-e-static-ip.conf登録VLAN
-#   4. 不要になったトンネル経路の削除
-#        - 事前登録経路 (proto 250) のうち、現在の VLAN 定義から算出されないもの
-#        - 動的登録経路のうち、CE IPv6 が現在の MAP-E VLAN インターフェースへ到達しないもの
-#   5. 不要になった近隣エントリ (NDP) の削除
-#        - MAP-E VLAN 上の PERMANENT エントリのうち、どのトンネル経路の宛先でもないもの
-#
 # ■ 使い方
-#   mape-tunnel-sync              : 同期実行
-#   mape-tunnel-sync --dry-run    : 実行予定のコマンドを表示するのみ
-#   mape-tunnel-sync --flush      : mpe-common の全経路とデバイスを削除
+#   mape_tunnel_sync.py              : 同期実行
+#   mape_tunnel_sync.py --dry-run    : 実行予定のコマンドを表示するのみ
+#   mape_tunnel_sync.py --flush      : mpe-common の全経路とデバイスを削除
 # =============================================================================
 import argparse
-import importlib.util
 import ipaddress
 import os
 import re
 import subprocess
 import sys
 import syslog
-from importlib.machinery import SourceFileLoader
 
-MAPE_IF        = "${MAPE_IF}"
-BR_IPV4_ADDR   = "${BR_IPV4_ADDR}"
-BR_IPV6        = "${BR_IPV6}"
-TUNNEL_DEV     = "mpe-common"
+TUNNEL_DEV = "mpe-common"
 # 事前登録経路の識別子 (ip route の proto 番号)。web-dashboard の自動削除対象外判定にも使用。
-PRESEED_PROTO  = "250"
+PRESEED_PROTO = "250"
 INTERFACES_FILE_DEFAULT = "/etc/network/interfaces"
 
 DRY_RUN = False
 QUIET = False
 
 
-# -----------------------------------------------------------------------------
-# 共通ユーティリティ
-# -----------------------------------------------------------------------------
 def log(msg, level=syslog.LOG_INFO):
     if not QUIET:
         print(f"[mape-tunnel-sync] {msg}")
@@ -89,31 +60,34 @@ def apply(cmd, desc=None):
 
 
 def load_mape_calc():
-    """設定値・計算ロジックの唯一の実装である mape_calc を読み込む"""
+    """設定値・計算ロジックの実装である mape_calc を読み込む"""
     here = os.path.dirname(os.path.realpath(__file__))
-    candidates = [
-        os.environ.get("MAPE_CALC", ""),
-        os.path.join(here, "..", "mape-provisioning-server", "mape_calc"),
-        os.path.join(here, "mape_calc"),
-        "/usr/local/lib/mape-e/mape_calc",
+    calc_dir_env = os.environ.get("MAPE_CALC_DIR", "")
+    calc_file_env = os.environ.get("MAPE_CALC", "")
+    search_dirs = [
+        calc_dir_env,
+        os.path.dirname(calc_file_env) if calc_file_env else "",
+        here,
+        os.path.join(here, "..", "mape-provisioning-server"),
+        "/usr/local/lib/mape-e",
     ]
-    for path in candidates:
-        if path and os.path.isfile(path):
-            spec = importlib.util.spec_from_loader("mape_calc", SourceFileLoader("mape_calc", path))
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            static_candidates = [
-                os.environ.get("STATIC_IP_CONF", ""),
-                os.path.join(os.path.dirname(os.path.realpath(path)), "..", "map-e-static-ip.conf"),
-                os.path.join(here, "..", "map-e-static-ip.conf"),
-                getattr(mod, "STATIC_IP_CONF_PATH", "/etc/map-e-static-ip.conf"),
-            ]
-            for spath in static_candidates:
-                if spath and os.path.isfile(spath):
-                    mod.STATIC_IP_CONF_PATH = spath
-                    break
-            return mod
-    sys.exit("[mape-tunnel-sync] ERROR: mape_calc not found (set MAPE_CALC=/path/to/mape_calc)")
+    for d in search_dirs:
+        if not d:
+            continue
+        calc_py = os.path.join(d, "mape_calc.py")
+        env_py = os.path.join(d, "mape_env.py")
+        if os.path.isfile(calc_py) and os.path.isfile(env_py):
+            if d not in sys.path:
+                sys.path.insert(0, d)
+            import mape_calc as mc
+            import mape_config
+            static_path = mape_config.resolve_conf_path(
+                "STATIC_IP_CONF", "map-e-static-ip.conf", "/etc/map-e-static-ip.conf"
+            )
+            mc.STATIC_IP_CONF_PATH = static_path
+            mape_config.STATIC_IP_CONF_PATH = static_path
+            return mc
+    sys.exit("[mape-tunnel-sync] ERROR: mape_calc.py / mape_env.py not found (set MAPE_CALC_DIR)")
 
 
 def psid_of(vlan, mc=None):
@@ -124,8 +98,10 @@ def psid_of(vlan, mc=None):
 
 
 def mape_vlans(cfg):
-    keys = ("SLAAC_DYN_VLANS", "PD_DYN_VLANS", "SLAAC_FIX_VLANS",
-            "PD_FIX_VLANS", "HGW_VLANS", "HGW_FIX_VLANS")
+    keys = (
+        "SLAAC_DYN_VLANS", "PD_DYN_VLANS", "SLAAC_FIX_VLANS",
+        "PD_FIX_VLANS", "HGW_VLANS", "HGW_FIX_VLANS",
+    )
     vlans = set()
     for k in keys:
         vlans.update(int(v) for v in cfg.get(k, []))
@@ -187,26 +163,34 @@ def sync_vlan_addresses(active_vifs, interfaces_file):
         expected = expected_map.get(vif, set())
         current = current_global_addrs(vif)
         for a in sorted(current - expected, key=str):
-            apply(["ip", "-6", "addr", "del", str(a), "dev", vif],
-                  f"[ADDR-CLEANUP] removed stale address {a} from {vif}")
+            apply(
+                ["ip", "-6", "addr", "del", str(a), "dev", vif],
+                f"[ADDR-CLEANUP] removed stale address {a} from {vif}",
+            )
         for a in sorted(expected - current, key=str):
-            apply(["ip", "-6", "addr", "add", str(a), "dev", vif],
-                  f"[ADDR-ADD] added address {a} to {vif}")
+            apply(
+                ["ip", "-6", "addr", "add", str(a), "dev", vif],
+                f"[ADDR-ADD] added address {a} to {vif}",
+            )
         for a in sorted(expected, key=str):
             rc_r, out_r = run(["ip", "-6", "route", "show", str(a.network), "dev", vif])
             lines_r = [ln.strip() for ln in out_r.splitlines() if ln.strip()] if rc_r == 0 else []
             has_kernel_route = any("proto kernel" in ln for ln in lines_r)
             if not has_kernel_route:
-                apply(["ip", "-6", "addr", "replace", str(a), "dev", vif],
-                      f"[ROUTE-ENSURE] restored kernel subnet route {a.network} on {vif}")
+                apply(
+                    ["ip", "-6", "addr", "replace", str(a), "dev", vif],
+                    f"[ROUTE-ENSURE] restored kernel subnet route {a.network} on {vif}",
+                )
                 rc_r, out_r = run(["ip", "-6", "route", "show", str(a.network), "dev", vif])
                 lines_r = [ln.strip() for ln in out_r.splitlines() if ln.strip()] if rc_r == 0 else []
             for ln in lines_r:
                 if "proto kernel" not in ln and "via " not in ln:
                     m_met = re.search(r"\bmetric\s+(\d+)\b", ln)
                     met_args = ["metric", m_met.group(1)] if m_met else []
-                    apply(["ip", "-6", "route", "del", str(a.network), "dev", vif, *met_args],
-                          f"[ROUTE-CLEANUP] removed duplicate subnet route {a.network} on {vif}")
+                    apply(
+                        ["ip", "-6", "route", "del", str(a.network), "dev", vif, *met_args],
+                        f"[ROUTE-CLEANUP] removed duplicate subnet route {a.network} on {vif}",
+                    )
 
 
 # -----------------------------------------------------------------------------
@@ -216,6 +200,7 @@ def desired_tunnels(mc):
     """{ipv4: {"ce6":..., "vif":..., "desc":..., "psid":..., "plen":...}} を返す"""
     cfg = mc._CFG
     base = cfg["BASE_SUBNET"]
+    mape_if = mc.MAPE_IF
     specs = []
     for v in cfg.get("SLAAC_DYN_VLANS", []):
         h3 = int(cfg["SLAAC_BR_BASE"]) + v
@@ -252,7 +237,7 @@ def desired_tunnels(mc):
     result = {}
     for vlan, seg, prefix, desc, cur_psid in specs:
         try:
-            vif = f"{MAPE_IF}.{vlan}"
+            vif = f"{mape_if}.{vlan}"
             v4, plen, is_slaac = mc._compute_target_v4("00:00:00:00:00:00", prefix, seg, dev=vif)[:3]
             ce6 = mc.convert_to_data_ipv6(prefix, str(v4), target_psid=cur_psid, is_slaac=is_slaac)
         except Exception as e:
@@ -261,8 +246,7 @@ def desired_tunnels(mc):
         v4 = str(v4)
         plen_str = str(plen)
         if v4 in result and result[v4]["ce6"] != ce6:
-            log(f"conflict: {v4} -> {result[v4]['ce6']} / {ce6} (VLAN {vlan}); keep first",
-                syslog.LOG_WARNING)
+            log(f"conflict: {v4} -> {result[v4]['ce6']} / {ce6} (VLAN {vlan}); keep first", syslog.LOG_WARNING)
             continue
         result.setdefault(v4, {"ce6": ce6, "vif": vif, "desc": f"VLAN {vlan} {desc}", "psid": cur_psid, "plen": plen_str})
     return result
@@ -305,8 +289,10 @@ def egress_dev_of(ipv6):
 
 def ensure_tunnel_dev():
     if run(["ip", "link", "show", TUNNEL_DEV])[0] != 0:
-        apply(["ip", "link", "add", TUNNEL_DEV, "type", "ip6tnl", "mode", "any", "external"],
-              f"[TUNNEL-CREATE] created {TUNNEL_DEV}")
+        apply(
+            ["ip", "link", "add", TUNNEL_DEV, "type", "ip6tnl", "mode", "any", "external"],
+            f"[TUNNEL-CREATE] created {TUNNEL_DEV}",
+        )
     apply(["ip", "link", "set", TUNNEL_DEV, "mtu", "1460", "up"])
 
 
@@ -317,18 +303,20 @@ def remove_tunnel_dev():
 
 def del_route(r, reason):
     tbl_arg = ["table", str(r["table"])] if r.get("table") and r["table"] != 254 else []
-    apply(["ip", "route", "del", r["dst"], "dev", TUNNEL_DEV, *tbl_arg],
-          f"[TUNNEL-CLEANUP] deleted {r['dst']} (table {r.get('table', 'main')}) -> {r['ce6']} ({reason})")
+    apply(
+        ["ip", "route", "del", r["dst"], "dev", TUNNEL_DEV, *tbl_arg],
+        f"[TUNNEL-CLEANUP] deleted {r['dst']} (table {r.get('table', 'main')}) -> {r['ce6']} ({reason})",
+    )
 
 
 # -----------------------------------------------------------------------------
 # 5. 近隣エントリの整理
 # -----------------------------------------------------------------------------
-def cleanup_neighbors(active_vifs, keep_ce6):
+def cleanup_neighbors(active_vifs, keep_ce6, mape_if):
     rc, out = run(["ip", "-6", "neigh", "show"])
     if rc != 0:
         return
-    prefix = f"{MAPE_IF}."
+    prefix = f"{mape_if}."
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 3 or "dev" not in parts:
@@ -344,11 +332,13 @@ def cleanup_neighbors(active_vifs, keep_ce6):
         except ValueError:
             continue
         if "PERMANENT" in parts and (dev not in active_vifs or addr_c not in keep_ce6):
-            apply(["ip", "-6", "neigh", "del", addr, "dev", dev],
-                  f"[NEIGH-CLEANUP] deleted stale permanent neigh {addr} dev {dev}")
+            apply(
+                ["ip", "-6", "neigh", "del", addr, "dev", dev],
+                f"[NEIGH-CLEANUP] deleted stale permanent neigh {addr} dev {dev}",
+            )
 
 
-def _replace_preseed_route(dst_cidr, ce6, desc, table=None):
+def _replace_preseed_route(dst_cidr, ce6, desc, mc, table=None):
     """事前登録トンネル経路 (proto 250) を main または指定 PBR テーブルへ投入する"""
     tbl_args = ["table", str(table)] if table is not None else []
     tbl_label = f" (table {table})" if table is not None else ""
@@ -357,14 +347,14 @@ def _replace_preseed_route(dst_cidr, ce6, desc, table=None):
         [
             "ip", "route", "replace", dst_cidr, "dev", TUNNEL_DEV,
             *tbl_args,
-            "proto", PRESEED_PROTO, "src", BR_IPV4_ADDR,
-            "encap", "ip6", "src", BR_IPV6, "dst", ce6,
+            "proto", PRESEED_PROTO, "src", mc.BR_IPV4_ADDR,
+            "encap", "ip6", "src", mc.BR_IPV6, "dst", ce6,
         ],
         f"[{tag}] {dst_cidr}{tbl_label} -> {ce6} ({desc})",
     )
 
 
-def _sync_preseed_routes(desired, existing):
+def _sync_preseed_routes(desired, existing, mc):
     """算出された事前登録トンネルを PBR テーブルおよび main テーブルへ同期登録する"""
     for v4, d in sorted(desired.items()):
         psid = d.get("psid", 0)
@@ -372,25 +362,22 @@ def _sync_preseed_routes(desired, existing):
         dst_cidr = f"{v4}/{plen}"
         pbr_tbl = (300 + psid) if psid and 1 <= psid <= 63 else None
 
-        # 3-a. PBR テーブルへの登録 (PSID 1..63)
         if pbr_tbl:
             cur_pbr = existing.get((v4, plen, pbr_tbl))
             if cur_pbr and cur_pbr["ce6"] == d["ce6"] and cur_pbr["preseed"]:
                 log(f"[TUNNEL-PBR-OK] {dst_cidr} (table {pbr_tbl}) -> {d['ce6']} ({d['desc']})")
             else:
-                _replace_preseed_route(dst_cidr, d["ce6"], d["desc"], table=pbr_tbl)
+                _replace_preseed_route(dst_cidr, d["ce6"], d["desc"], mc, table=pbr_tbl)
 
-        # 3-b. main テーブル (254) への登録 (フォールバック / 単一CE時 / 固定IP用)
         cur_main = existing.get((v4, plen, 254))
         if cur_main and cur_main["ce6"] == d["ce6"] and cur_main["preseed"]:
             log(f"[TUNNEL-OK] {dst_cidr} -> {d['ce6']} ({d['desc']})")
         else:
-            _replace_preseed_route(dst_cidr, d["ce6"], d["desc"])
+            _replace_preseed_route(dst_cidr, d["ce6"], d["desc"], mc)
 
         egress = egress_dev_of(d["ce6"])
         if not DRY_RUN and egress != d["vif"]:
-            log(f"WARNING: CE IPv6 {d['ce6']} resolves to dev {egress}, expected {d['vif']}",
-                syslog.LOG_WARNING)
+            log(f"WARNING: CE IPv6 {d['ce6']} resolves to dev {egress}, expected {d['vif']}", syslog.LOG_WARNING)
 
 
 def _cleanup_obsolete_routes(desired, active_vifs):
@@ -414,17 +401,17 @@ def _cleanup_obsolete_routes(desired, active_vifs):
             del_route(r, f"CE IPv6 unreachable via active MAP-E VLAN (dev={egress})")
 
 
-# -----------------------------------------------------------------------------
-# main
-# -----------------------------------------------------------------------------
 def main():
     global DRY_RUN, QUIET
     ap = argparse.ArgumentParser(description="MAP-E トンネル経路の事前一括登録 / 不要経路の削除")
     ap.add_argument("--dry-run", action="store_true", help="変更コマンドを表示のみ")
     ap.add_argument("--flush", action="store_true", help="mpe-common の全経路とデバイスを削除")
     ap.add_argument("--quiet", action="store_true", help="標準出力へのログを抑止")
-    ap.add_argument("--interfaces", default=INTERFACES_FILE_DEFAULT,
-                    help=f"VLAN アドレス整合に使う interfaces ファイル (既定: {INTERFACES_FILE_DEFAULT})")
+    ap.add_argument(
+        "--interfaces",
+        default=INTERFACES_FILE_DEFAULT,
+        help=f"VLAN アドレス整合に使う interfaces ファイル (既定: {INTERFACES_FILE_DEFAULT})",
+    )
     ap.add_argument("--no-addr-sync", action="store_true", help="VLAN アドレス整合を行わない")
     args = ap.parse_args()
     DRY_RUN, QUIET = args.dry_run, args.quiet
@@ -434,16 +421,18 @@ def main():
 
     syslog.openlog("mape-tunnel-sync", syslog.LOG_PID, syslog.LOG_LOCAL0)
 
+    mc = load_mape_calc()
+    mape_if = mc.MAPE_IF
+
     if args.flush:
         for r in current_tunnel_routes():
             del_route(r, "flush")
         remove_tunnel_dev()
-        cleanup_neighbors(set(), set())
+        cleanup_neighbors(set(), set(), mape_if)
         return 0
 
-    mc = load_mape_calc()
     vlans = mape_vlans(mc._CFG)
-    active_vifs = {f"{MAPE_IF}.{v}" for v in vlans}
+    active_vifs = {f"{mape_if}.{v}" for v in vlans}
 
     # 1. VLAN インターフェースのアドレス整合 (旧 VLAN 割当の残骸を除去)
     if not args.no_addr_sync:
@@ -455,7 +444,7 @@ def main():
         for r in current_tunnel_routes():
             del_route(r, "no MAP-E VLAN")
         remove_tunnel_dev()
-        cleanup_neighbors(active_vifs, set())
+        cleanup_neighbors(active_vifs, set(), mape_if)
         return 0
 
     # 2. トンネルデバイスおよび PBR・nftables の準備
@@ -470,7 +459,7 @@ def main():
     desired = desired_tunnels(mc)
     existing_all = current_tunnel_routes()
     existing = {(r["v4"], r["plen"], r.get("table", 254)): r for r in existing_all}
-    _sync_preseed_routes(desired, existing)
+    _sync_preseed_routes(desired, existing, mc)
 
     # 4. 不要経路の削除
     _cleanup_obsolete_routes(desired, active_vifs)
@@ -479,7 +468,7 @@ def main():
     keep_ce6 = {r["ce6"] for r in current_tunnel_routes()}
     if DRY_RUN:
         keep_ce6 |= {d["ce6"] for d in desired.values()}
-    cleanup_neighbors(active_vifs, keep_ce6)
+    cleanup_neighbors(active_vifs, keep_ce6, mape_if)
     return 0
 
 

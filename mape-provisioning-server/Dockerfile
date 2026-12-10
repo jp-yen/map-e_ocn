@@ -5,12 +5,12 @@ RUN apk update && apk upgrade && \
 
 WORKDIR /app
 
-# mape_calc.py, mape-provisioning-server, certs will be mounted or copied
-COPY mape-provisioning-server /app/mape-provisioning-server
-COPY mape_calc /usr/local/bin/mape_calc.py
+ENV PYTHONDONTWRITEBYTECODE=1
 
-RUN chmod +x /app/mape-provisioning-server /usr/local/bin/mape_calc.py
+COPY mape_provisioning_server.py mape_calc.py mape_config.py mape_net.py mape_env.py /app/
+
+RUN chmod +x /app/mape_provisioning_server.py
 
 EXPOSE 443
 
-ENTRYPOINT ["/usr/local/bin/python3", "/app/mape-provisioning-server"]
+ENTRYPOINT ["/usr/local/bin/python3", "/app/mape_provisioning_server.py"]

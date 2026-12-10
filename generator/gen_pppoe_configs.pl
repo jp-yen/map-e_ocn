@@ -514,12 +514,10 @@ services:
     logging: *docker-logging
     environment:
       - TZ=JST-9
+      - PYTHONDONTWRITEBYTECODE=1
     volumes:
       - /etc/localtime:/etc/localtime:ro
-      - ./mape-provisioning-server/mape-provisioning-server:/app/mape-provisioning-server:ro
-      - ./mape-provisioning-server/mape_calc:/usr/local/bin/mape_calc.py:ro
-      - ./mape-provisioning-server/server.crt:/usr/local/bin/server.crt:ro
-      - ./mape-provisioning-server/server.key:/usr/local/bin/server.key:ro
+      - ./mape-provisioning-server:/app:ro
       - ./map-e-static-ip.conf:/etc/map-e-static-ip.conf:ro
       - ./ddns.conf:/etc/ddns.conf:ro
       - kea_leases:/var/lib/kea:ro

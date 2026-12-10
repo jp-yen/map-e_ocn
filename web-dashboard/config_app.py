@@ -10,6 +10,7 @@ import sys
 from typing import Any, Dict, List, Optional
 
 from constants import WORKSPACE_DIR
+from config_parsers import resolve_config_path
 
 
 def calc_br_ipv6(br_prefix: str, br_ipv4_addr: str) -> str:
@@ -34,18 +35,11 @@ class AppConfig:
 
     def reload(self) -> None:
         """map-e.conf を探索して再読み込みを行う"""
-        candidates = [
-            os.path.join(WORKSPACE_DIR, "map-e.conf"),
-            "/app/workspace/map-e.conf",
-            "/app/map-e.conf",
-            "./map-e.conf",
-            "../map-e.conf",
-        ]
-        self._raw_conf = {}
-        for path in candidates:
-            if os.path.exists(path):
-                self._raw_conf = self._parse_shell_conf(path)
-                break
+        path = resolve_config_path(
+            "map-e.conf",
+            fallback_paths=("/app/workspace/map-e.conf", "/app/map-e.conf", "./map-e.conf", "../map-e.conf"),
+        )
+        self._raw_conf = self._parse_shell_conf(path) if path else {}
 
     @staticmethod
     def _parse_shell_conf(filepath: str) -> Dict[str, str]:

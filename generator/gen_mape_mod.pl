@@ -23,13 +23,11 @@ check_config($config_file);
 # ----------------------------------------------------------------------------
 my $mode = $ARGV[0] || '';
 my %mode_to_template = (
-    'mape_calc'           => 'mape_calc.tmpl',
-    'provisioning-server' => 'mape-provisioning-server.tmpl',
-    'tunnel_sync'         => 'mape-tunnel-sync.tmpl',
+    'mape_env'            => 'mape_env.py.tmpl',
     'tunnel_sync_service' => 'mape-tunnel-sync.service.tmpl',
 );
 if (!exists $mode_to_template{$mode}) {
-    die "Usage: $0 [mape_calc|provisioning-server|tunnel_sync|tunnel_sync_service]\n";
+    die "Usage: $0 [mape_env|tunnel_sync_service]\n";
 }
 
 

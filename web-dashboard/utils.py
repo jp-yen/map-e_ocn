@@ -23,15 +23,11 @@ from constants import (
     WORKSPACE_DIR, KEA_LEASE_CSV, KEA_CTRL_SOCK, TUNNEL_EVENT_LOG,
 )
 from config_app import APP_CONFIG, calc_br_ipv6
-from config_parsers import parse_pppoe_users, parse_static_ips
-
-
-def _find_first_existing(candidates):
-    """候補パスのリストから最初に存在するパスを返す。存在しない場合は None。"""
-    for path in candidates:
-        if path and os.path.exists(path):
-            return path
-    return None
+from config_parsers import (
+    resolve_config_path,
+    parse_pppoe_users,
+    parse_static_ips,
+)
 
 
 def load_pppoe_conf_notes():
@@ -40,12 +36,10 @@ def load_pppoe_conf_notes():
     形式: Username Password Client_IP_or_Subnet [Service_Name] [Note...]
     """
     notes = {}
-    conf_candidates = [
-        os.path.join(candidate_dir, "pppoe.conf")
-        for candidate_dir in (WORKSPACE_DIR, "/app/workspace", "/app", ".")
-        if candidate_dir and os.path.exists(candidate_dir)
-    ]
-    conf_path = _find_first_existing(conf_candidates)
+    conf_path = resolve_config_path(
+        "pppoe.conf",
+        fallback_paths=("/app/workspace/pppoe.conf", "/app/pppoe.conf", "./pppoe.conf"),
+    )
     if conf_path:
         try:
             for u in parse_pppoe_users(conf_path):
@@ -67,12 +61,15 @@ def load_static_ip_notes():
     """
     notes_by_key = {}
     notes_by_ip = {}
-    target_path = _find_first_existing([
-        os.path.join(WORKSPACE_DIR, "map-e-static-ip.conf"),
-        "/etc/map-e-static-ip.conf",
-        "/app/workspace/map-e-static-ip.conf",
-        "./map-e-static-ip.conf",
-    ])
+    target_path = resolve_config_path(
+        "map-e-static-ip.conf",
+        fallback_paths=(
+            "/etc/map-e-static-ip.conf",
+            "/app/workspace/map-e-static-ip.conf",
+            "./map-e-static-ip.conf",
+        ),
+        env_var="STATIC_IP_CONF",
+    )
     if target_path:
         dyn_vlans = set()
         try:
@@ -99,30 +96,29 @@ def load_static_ip_notes():
 def load_kea_subnet_vlan_map():
     """Kea の subnet_id を VLAN 番号およびインターフェース名に対応付ける"""
     subnets = {}
-    candidates = [
-        os.path.join(WORKSPACE_DIR, "kea-dhcp6", "kea-dhcp6.conf"),
-        os.path.join("/app", "workspace", "kea-dhcp6", "kea-dhcp6.conf"),
-        "/app/kea-dhcp6.conf",
-    ]
-    for p in candidates:
-        if os.path.exists(p):
-            try:
-                with open(p, "r", encoding="utf-8", errors="ignore") as f:
-                    text = f.read()
-                pattern = r'\{\s*"id":\s*(\d+).*?"interface":\s*"([^"]+)"'
-                for m in re.finditer(pattern, text, re.DOTALL):
-                    sid = m.group(1)
-                    iface = m.group(2)
-                    vm = re.search(r"\.(\d+)$", iface)
-                    vlan = vm.group(1) if vm else iface
-                    subnets[sid] = {
-                        "interface": iface,
-                        "vlan": vlan,
-                    }
-                if subnets:
-                    break
-            except Exception as e:
-                print(f"[Config] Error loading {p}: {e}", file=sys.stderr)
+    kea_conf = resolve_config_path(
+        os.path.join("kea-dhcp6", "kea-dhcp6.conf"),
+        fallback_paths=(
+            os.path.join("/app", "workspace", "kea-dhcp6", "kea-dhcp6.conf"),
+            "/app/kea-dhcp6.conf",
+        ),
+    )
+    if kea_conf:
+        try:
+            with open(kea_conf, "r", encoding="utf-8", errors="ignore") as f:
+                text = f.read()
+            pattern = r'\{\s*"id":\s*(\d+).*?"interface":\s*"([^"]+)"'
+            for m in re.finditer(pattern, text, re.DOTALL):
+                sid = m.group(1)
+                iface = m.group(2)
+                vm = re.search(r"\.(\d+)$", iface)
+                vlan = vm.group(1) if vm else iface
+                subnets[sid] = {
+                    "interface": iface,
+                    "vlan": vlan,
+                }
+        except Exception as e:
+            print(f"[Config] Error loading {kea_conf}: {e}", file=sys.stderr)
     return subnets
 
 

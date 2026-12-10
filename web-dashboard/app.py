@@ -16,8 +16,11 @@ Modules:
   utils.py             : システム / ネットワークユーティリティ
   log_utils.py         : ログ解析・取得ユーティリティ
   ping_worker.py       : バックグラウンド死活監視ワーカー
-  collectors.py        : PPPoECollector / MAPECollector
-  handlers.py          : DashboardHandler (全 API エンドポイント)
+  collectors.py        : コレクターファサード (pppoe_collector / mape_collector)
+  handlers_http.py     : HttpResponseMixin (HTTP応答 / gzip / ETag / SSE)
+  handlers_tools.py    : ToolsApiMixin (Ping / 経路 / IF / NTP / 証明書 / ログ API)
+  handlers_config.py   : ConfigApiMixin (設定エディタ / MAP-E変数 / コンテナ再起動 API)
+  handlers.py          : DashboardHandler (ルーティングディスパッチ / クライアント管理 API)
 """
 
 from http.server import ThreadingHTTPServer

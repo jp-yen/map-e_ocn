@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-import os
-import sys
+"""
+OCN MAP-E プロビジョニングサーバー (HTTPS:443 / DDNS 更新対応)。
+"""
+
+import ipaddress
 import json
+import os
 import socket
 import ssl
+import sys
 import syslog
-import ipaddress
-
-from urllib.parse import urlparse, parse_qs
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
 
 # /run/syslog/log が存在し /dev/log が無ければリンクを作成 (コンテナ環境対応)
 if os.path.exists("/run/syslog/log") and not os.path.exists("/dev/log"):
@@ -17,20 +20,30 @@ if os.path.exists("/run/syslog/log") and not os.path.exists("/dev/log"):
     except Exception:
         pass
 
-# syslogの初期化
-syslog.openlog(ident='mape-provisioning-server', facility=syslog.LOG_DAEMON)
+syslog.openlog(ident="mape-provisioning-server", facility=syslog.LOG_DAEMON)
 
-sys.path.append("/usr/local/bin")
+_HERE = os.path.dirname(os.path.realpath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
 try:
     import mape_calc
+    import mape_env
 except ImportError as e:
-    syslog.syslog(syslog.LOG_ERR, f"Failed to import common library mape_calc: {e}")
+    syslog.syslog(syslog.LOG_ERR, f"Failed to import mape_calc/mape_env: {e}")
     sys.exit(1)
 
-# BRのIPv6アドレス (map-eトンネルのencap src、および basicMapRules の brIpv6Address に使用)
-BR_IPV6 = "${BR_IPV6}"
-BR_IPV4_POOL = "${BR_IPV4_POOL}"
-BR_IPV4_MASK = "${BR_IPV4_MASK}"
+BR_IPV6 = mape_env.BR_IPV6
+
+
+def _resolve_cert_paths():
+    """TLS 証明書・秘密鍵をアプリ同階層または /usr/local/bin から解決する"""
+    for base_dir in (_HERE, "/app", "/usr/local/bin"):
+        crt = os.path.join(base_dir, "server.crt")
+        key = os.path.join(base_dir, "server.key")
+        if os.path.isfile(crt) and os.path.isfile(key):
+            return crt, key
+    return os.path.join(_HERE, "server.crt"), os.path.join(_HERE, "server.key")
 
 
 class HTTPServerV6(HTTPServer):
@@ -45,10 +58,9 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
     def _extract_client_address(self):
         """接続元の IPv6 アドレス、スコープID (%dev)、および結合表記を返す"""
         client_host = self.client_address[0]
-        client_ip = client_host.split('%')[0]
+        client_ip = client_host.split("%")[0]
         client_scope = ""
 
-        # IPv6接続の場合、self.client_address は (host, port, flowinfo, scope_id) の4タプル
         if len(self.client_address) > 3 and self.client_address[3]:
             scope_id = self.client_address[3]
             try:
@@ -73,9 +85,9 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
 
     def _handle_ddns_update(self, parsed_url, query_params, client_ip, client_ip_with_scope, host_header):
         """FortiGate (FortiOS) 等の DDNS 更新リクエスト (/nic/update) を処理する"""
-        req_hostname = query_params.get('hostname', [''])[0]
-        req_myip = query_params.get('myip', [''])[0]
-        effective_ip = req_myip if req_myip else client_ip.split('%')[0]
+        req_hostname = query_params.get("hostname", [""])[0]
+        req_myip = query_params.get("myip", [""])[0]
+        effective_ip = req_myip if req_myip else client_ip.split("%")[0]
         syslog.syslog(
             syslog.LOG_INFO,
             f"DDNS update request: host={host_header} path={parsed_url.path} "
@@ -85,7 +97,7 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
         if not req_hostname:
             req_hostname = mape_calc.get_ddns_hostname_for_ip(
                 client_ip,
-                target_v4=effective_ip if '.' in effective_ip else None,
+                target_v4=effective_ip if "." in effective_ip else None,
             )
 
         _updated, is_new = mape_calc.update_ddns_record(req_hostname, effective_ip)
@@ -100,7 +112,7 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
 
     def _build_basic_map_rule(self, clean_ip, dev_name, target_ipv4, v4_prefixlen, segment, target_psid, mac_val):
         """接続方式に応じた basicMapRules 要素を構築する"""
-        is_dyn = segment in ('slaac_dyn', 'pd_dyn', 'hgw_dyn')
+        is_dyn = segment in ("slaac_dyn", "pd_dyn", "hgw_dyn")
         ea_len = 18 if is_dyn else 0
         psid_offset = 6 if is_dyn else 0
         psid_val = target_psid if is_dyn else 0
@@ -108,7 +120,7 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
         hostname = mape_calc.get_ddns_hostname_for_ip(clean_ip, target_v4=target_ipv4, dev=dev_name)
         vlan_id = mape_calc.extract_vlan_id(clean_ip, dev=dev_name, mac=mac_val) or 1
 
-        if segment in ('pd_fix', 'slaac_fix', 'hgw_fix'):
+        if segment in ("pd_fix", "slaac_fix", "hgw_fix"):
             rule_v6_len = "56"
             p_net = ipaddress.IPv6Network(f"{clean_ip}/56", strict=False)
             rule_v6_prefix = str(p_net.network_address)
@@ -116,12 +128,12 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
             bmr_v4_len = str(v4_prefixlen)
         else:
             rule_v6_len = "38"
-            if segment == 'pd_dyn':
-                base_v6 = "${BASE_SUBNET}:${PD_POOL}::"
-            elif segment == 'hgw_dyn':
-                base_v6 = "${BASE_SUBNET}:${HGW_BR_BASE}::"
+            if segment == "pd_dyn":
+                base_v6 = f"{mape_env.BASE_SUBNET}:{mape_env.PD_POOL}::"
+            elif segment == "hgw_dyn":
+                base_v6 = f"{mape_env.BASE_SUBNET}:{mape_env.HGW_BR_BASE}::"
             else:
-                base_v6 = "${BASE_SUBNET}:${SLAAC_BR_BASE}::"
+                base_v6 = f"{mape_env.BASE_SUBNET}:{mape_env.SLAAC_BR_BASE}::"
 
             r6_net = ipaddress.IPv6Network(f"{base_v6}/38", strict=False)
             rule_v6_prefix = str(r6_net.network_address)
@@ -148,15 +160,15 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
         query_params = parse_qs(parsed_url.query)
 
         # FortiGate (FortiOS) 等の DDNS 更新リクエスト (/nic/update または ipoe-static.ocn.ad.jp 宛) への対応
-        host_header = (self.headers.get('Host') or '').lower()
-        if parsed_url.path.startswith('/nic/update') or 'ipoe-static' in host_header:
+        host_header = (self.headers.get("Host") or "").lower()
+        if parsed_url.path.startswith("/nic/update") or "ipoe-static" in host_header:
             self._handle_ddns_update(parsed_url, query_params, client_ip, client_ip_with_scope, host_header)
             return
 
-        req_prefix = query_params.get('ipv6Prefix', [None])[0]
-        remote_ipv6 = req_prefix if (req_prefix and req_prefix != '::') else client_ip
-        clean_ip = remote_ipv6.split('%')[0]
-        dev_name = client_scope.lstrip('%') if client_scope else None
+        req_prefix = query_params.get("ipv6Prefix", [None])[0]
+        remote_ipv6 = req_prefix if (req_prefix and req_prefix != "::") else client_ip
+        clean_ip = remote_ipv6.split("%")[0]
+        dev_name = client_scope.lstrip("%") if client_scope else None
 
         try:
             client_info = client_ip_with_scope if client_ip_with_scope == clean_ip else f"{client_ip_with_scope} (target: {clean_ip})"
@@ -164,8 +176,8 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
 
             res = mape_calc.calc_map_e_params(clean_ip, dev=dev_name)
             target_ipv4, ce_ipv6, segment, target_psid = res[:4]
-            v4_prefixlen = getattr(res, 'v4_prefixlen', 32)
-            mac_val = getattr(res, 'mac', None)
+            v4_prefixlen = getattr(res, "v4_prefixlen", 32)
+            mac_val = getattr(res, "mac", None)
 
             mape_calc.setup_tunnel_route(target_ipv4, ce_ipv6, BR_IPV6, prefixlen=v4_prefixlen, mac=mac_val, psid=target_psid)
 
@@ -190,11 +202,12 @@ class MAPEProvisioningHandler(BaseHTTPRequestHandler):
 
 
 def run(server_class=HTTPServerV6, handler_class=MAPEProvisioningHandler, port=443):
-    server_address = ('::', port)
+    server_address = ("::", port)
     httpd = server_class(server_address, handler_class)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    certfile, keyfile = _resolve_cert_paths()
     try:
-        context.load_cert_chain(certfile='/usr/local/bin/server.crt', keyfile='/usr/local/bin/server.key')
+        context.load_cert_chain(certfile=certfile, keyfile=keyfile)
         httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
         syslog.syslog(syslog.LOG_INFO, f"Starting MAP-E Provisioning Server (Flat Mode) on port {port}...")
     except Exception as e:

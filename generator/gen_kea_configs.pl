@@ -10,6 +10,7 @@ use MapeCommon qw(
     calc_br_ipv6
     calc_vlan_prefix
     build_vlan_segments
+    resolve_static_ip_conf
     load_static_ips
     render_template_file
     find_template
@@ -75,11 +76,8 @@ if ($mode eq 'hook') {
 
     my $ifaces = join(", ", map { "\"$mape_if.$_->{v}\"" } sort { $a->{v} <=> $b->{v} } @segs);
 
-    my $static_conf_file = "$script_dir/../map-e-static-ip.conf";
-    if (! -f $static_conf_file) {
-        $static_conf_file = "/etc/map-e-static-ip.conf";
-    }
-    my %static_ips = load_static_ips($static_conf_file);
+    my $static_conf_file = resolve_static_ip_conf($script_dir);
+    my %static_ips = defined $static_conf_file ? load_static_ips($static_conf_file) : ();
 
     my @blocks;
     my $id = 1;

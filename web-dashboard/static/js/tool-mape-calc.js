@@ -274,115 +274,8 @@ function onMacInput() {
 }
 
 // =========================================================================
-// 計算ロジック (MapeCommon.pm / mape_calc.tmpl / RFC 7597 Section 6.2 準拠)
+// 計算ロジック本体は mape-calc-core.js に分離
 // =========================================================================
-
-function ipv4ToHexHextets(ipv4) {
-  const parts = ipv4.trim().split(".");
-  if (parts.length !== 4) return "";
-  const hex = parts.map((p) => {
-    const n = parseInt(p, 10);
-    return isNaN(n) ? "00" : n.toString(16).padStart(2, "0");
-  });
-  return `${hex[0]}${hex[1]}:${hex[2]}${hex[3]}`;
-}
-
-function calcBrIpv6(brPrefix, brIpv4) {
-  const hexPart = ipv4ToHexHextets(brIpv4);
-  if (!hexPart) return "";
-  const cleanPrefix = brPrefix.trim().replace(/:+$/, "");
-  return `${cleanPrefix}::${hexPart}`;
-}
-
-// IPv6 アドレス文字列を展開 8 hextet 配列に正規化する
-function expandIpv6Hextets(addrStr) {
-  const clean = (addrStr || "").split("/")[0].trim();
-  if (!clean) return ["0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000"];
-  if (clean.includes("::")) {
-    const [leftRaw, rightRaw] = clean.split("::");
-    const left = leftRaw ? leftRaw.split(":") : [];
-    const right = rightRaw ? rightRaw.split(":") : [];
-    const fillCount = Math.max(0, 8 - left.length - right.length);
-    const middle = new Array(fillCount).fill("0");
-    return [...left, ...middle, ...right].slice(0, 8).map((h) => h.padStart(4, "0").toLowerCase());
-  }
-  const parts = clean.split(":");
-  while (parts.length < 8) parts.push("0");
-  return parts.slice(0, 8).map((h) => h.padStart(4, "0").toLowerCase());
-}
-
-// RFC 5952 準拠で 8 hextet 配列を圧縮表記に整形する
-function compressIpv6Hextets(hextets) {
-  const nums = hextets.map((h) => parseInt(h, 16) || 0);
-  let bestStart = -1;
-  let bestLen = 0;
-  let curStart = -1;
-  let curLen = 0;
-
-  for (let i = 0; i < 8; i++) {
-    if (nums[i] === 0) {
-      if (curStart === -1) curStart = i;
-      curLen++;
-      if (curLen > bestLen && curLen >= 2) {
-        bestStart = curStart;
-        bestLen = curLen;
-      }
-    } else {
-      curStart = -1;
-      curLen = 0;
-    }
-  }
-
-  const shortHex = nums.map((n) => n.toString(16));
-  if (bestStart === -1) return shortHex.join(":");
-  const before = shortHex.slice(0, bestStart).join(":");
-  const after = shortHex.slice(bestStart + bestLen).join(":");
-  return `${before}::${after}`;
-}
-
-// mape_calc.convert_to_data_ipv6 準拠:
-//   Interface ID = 00 + IPv4(32bit) + PSID(16bit) + 00(8bit)
-function convertToDataIpv6(prefixStr, targetIpv4, psidVal = 0) {
-  const pfxHextets = expandIpv6Hextets(prefixStr).slice(0, 4);
-  const octs = targetIpv4.trim().split(".").map((x) => parseInt(x, 10) || 0);
-  while (octs.length < 4) octs.push(0);
-
-  const psid = parseInt(psidVal, 10) || 0;
-  const psidHigh = (psid >> 8) & 0xff;
-  const psidLow = psid & 0xff;
-
-  const h4 = `00${octs[0].toString(16).padStart(2, "0")}`;
-  const h5 = `${octs[1].toString(16).padStart(2, "0")}${octs[2].toString(16).padStart(2, "0")}`;
-  const h6 = `${octs[3].toString(16).padStart(2, "0")}${psidHigh.toString(16).padStart(2, "0")}`;
-  const h7 = `${psidLow.toString(16).padStart(2, "0")}00`;
-
-  return compressIpv6Hextets([...pfxHextets, h4, h5, h6, h7]);
-}
-
-// 動的セグメント共通の割り当て IPv4 算出 (Rule IPv4 /20 + EA-bits 上位12bit)
-function calcDynamicIpv4(poolNet, vlan, vlanHextet, psidVal) {
-  const v4SubIdx = (vlan - 1) % 16;
-  const oct2 = (v4SubIdx * 16) & 0xf0;
-  const poolOcts = poolNet.split(".");
-  const ruleV4Base = (parseInt(poolOcts[0], 10) << 24) | (parseInt(poolOcts[1], 10) << 16) | (oct2 << 8);
-  const eaH3 = vlanHextet & 0x03ff;
-  const eaBits = (eaH3 << 8) | (psidVal & 0xff);
-  const v4Suffix = (eaBits >> 6) & 0xfff;
-  const fullV4Int = (ruleV4Base | v4Suffix) >>> 0;
-  return `${(fullV4Int >>> 24) & 0xff}.${(fullV4Int >>> 16) & 0xff}.${(fullV4Int >>> 8) & 0xff}.${fullV4Int & 0xff}`;
-}
-
-function parseStaticIpv4Input(staticIp) {
-  if (!staticIp) return { ipv4Prefix: "172.16.18.64", ipv4PrefixLen: 28 };
-  if (staticIp.includes("/")) {
-    const parts = staticIp.split("/");
-    return {
-      ipv4Prefix: parts[0].trim(),
-      ipv4PrefixLen: parseInt(parts[1].trim(), 10) || 32,
-    };
-  }
-  return { ipv4Prefix: staticIp, ipv4PrefixLen: 32 };
-}
 
 function calculate() {
   const mode = document.getElementById("calcMode").value;
@@ -404,7 +297,7 @@ function calculate() {
   const staticIp = document.getElementById("staticIpInput").value.trim();
   const customPdPrefix = document.getElementById("pdPrefixInput").value.trim();
 
-  let poolNet = "10.218.0.0";
+  let poolNet = "100.99.0.0";
   let poolMask = 16;
   if (brIpv4PoolRaw.includes("/")) {
     const parts = brIpv4PoolRaw.split("/");
@@ -419,10 +312,7 @@ function calculate() {
   let ipv4Prefix = poolNet;
   let ipv4PrefixLen = poolMask;
   if (["slaac_dyn", "pd_dyn", "hgw_dyn"].includes(mode)) {
-    const v4SubIdx = (vlan - 1) % 16;
-    const oct2 = (v4SubIdx * 16) & 0xf0;
-    const poolOcts = poolNet.split(".");
-    ipv4Prefix = `${poolOcts[0]}.${poolOcts[1]}.${oct2}.0`;
+    ipv4Prefix = calcBmrRuleV4Prefix(poolNet, vlan);
     ipv4PrefixLen = 20;
   }
 
@@ -442,26 +332,26 @@ function calculate() {
     const vlanHextet = slaacBrBase + vlan;
     ipv6Prefix = `${baseSubnet}:${slaacBrBase}::`;
     ipv6PrefixLen = 38;
-    psidVal = ((vlan - 1) % 63) + 1;
-    assignedIpv4 = calcDynamicIpv4(poolNet, vlan, vlanHextet, psidVal);
+    psidVal = calcPsidFromVlan(vlan);
+    assignedIpv4 = calcDynamicIpv4(poolNet, vlan, parseInt(String(vlanHextet), 16), psidVal);
     const cePrefix = `${baseSubnet}:${vlanHextet}:${psidVal.toString(16).padStart(2, "0")}00::`;
     ceIpv6 = convertToDataIpv6(cePrefix, assignedIpv4, psidVal);
     hostName = `ce-${assignedIpv4}.map.ocn.ad.jp`;
   } else if (mode === "pd_dyn") {
     const pdBaseInt = parseInt(pdPool, 10) || 2000;
     const vlanHextet = pdBaseInt + vlan;
-    psidVal = ((vlan - 1) % 63) + 1;
+    psidVal = calcPsidFromVlan(vlan);
     let cePrefix = `${baseSubnet}:${vlanHextet}:${psidVal.toString(16).padStart(2, "0")}00::`;
     if (customPdPrefix) {
       const parts = customPdPrefix.split("/");
       cePrefix = parts[0].trim().replace(/:+$/, "") + "::";
       const h = expandIpv6Hextets(cePrefix);
-      const customVlanHextet = parseInt(h[2], 16) || vlanHextet;
+      const customVlanHextet = parseInt(h[2], 16) || parseInt(String(vlanHextet), 16);
       const customPsid = (parseInt(h[3], 16) >> 8) & 0x3f;
       if (customPsid >= 1 && customPsid <= 63) psidVal = customPsid;
       assignedIpv4 = calcDynamicIpv4(poolNet, vlan, customVlanHextet, psidVal);
     } else {
-      assignedIpv4 = calcDynamicIpv4(poolNet, vlan, vlanHextet, psidVal);
+      assignedIpv4 = calcDynamicIpv4(poolNet, vlan, parseInt(String(vlanHextet), 16), psidVal);
     }
     ipv6Prefix = `${baseSubnet}:${pdPool}::`;
     ipv6PrefixLen = 38;
@@ -498,8 +388,8 @@ function calculate() {
     const vlanHextet = hgwBrBase + vlan;
     ipv6Prefix = `${baseSubnet}:${hgwBrBase}::`;
     ipv6PrefixLen = 38;
-    psidVal = ((vlan - 1) % 63) + 1;
-    assignedIpv4 = calcDynamicIpv4(poolNet, vlan, vlanHextet, psidVal);
+    psidVal = calcPsidFromVlan(vlan);
+    assignedIpv4 = calcDynamicIpv4(poolNet, vlan, parseInt(String(vlanHextet), 16), psidVal);
     const cePrefix = `${baseSubnet}:${vlanHextet}:${psidVal.toString(16).padStart(2, "0")}00::`;
     ceIpv6 = convertToDataIpv6(cePrefix, assignedIpv4, psidVal);
     hostName = `ce-${assignedIpv4}.map.ocn.ad.jp`;

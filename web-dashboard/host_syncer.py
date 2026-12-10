@@ -183,23 +183,31 @@ def sync_host_vlan_interfaces(staging: Dict[str, Any], logs: List[str]) -> None:
 
 
 def run_mape_tunnel_sync(workspace_dir: str, logs: Optional[List[str]] = None) -> bool:
-    """生成済みの mape_calc / mape-tunnel-sync を用いて MAP-E 事前登録トンネル経路 (proto 250) を同期する"""
-    mape_calc_src = os.path.join(workspace_dir, "mape-provisioning-server", "mape_calc")
-    tunnel_sync_src = os.path.join(workspace_dir, "system", "mape-tunnel-sync")
+    """mape_env.py / mape_tunnel_sync.py を用いて MAP-E 事前登録トンネル経路 (proto 250) を同期する"""
+    mape_dir = os.path.join(workspace_dir, "mape-provisioning-server")
+    mape_env_src = os.path.join(mape_dir, "mape_env.py")
+    tunnel_sync_src = os.path.join(mape_dir, "mape_tunnel_sync.py")
     static_ip_conf = os.path.join(workspace_dir, "map-e-static-ip.conf")
-    if not (os.path.isfile(mape_calc_src) and os.path.isfile(tunnel_sync_src)):
+    if not (os.path.isfile(mape_env_src) and os.path.isfile(tunnel_sync_src)):
         return False
     ret_t, out_t, err_t = run_cmd(
-        ["env", f"MAPE_CALC={mape_calc_src}", f"STATIC_IP_CONF={static_ip_conf}", "python3", tunnel_sync_src],
+        [
+            "env",
+            f"MAPE_CALC_DIR={mape_dir}",
+            f"STATIC_IP_CONF={static_ip_conf}",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "python3",
+            tunnel_sync_src,
+        ],
         timeout=20,
         cwd=workspace_dir,
         privileged=True,
     )
     if logs is not None:
         if ret_t == 0:
-            logs.append("✔ MAP-E トンネル経路を同期しました (mape-tunnel-sync)")
+            logs.append("✔ MAP-E トンネル経路を同期しました (mape_tunnel_sync)")
         else:
-            logs.append(f"[WARN] mape-tunnel-sync の実行に失敗しました: {(err_t or out_t).strip()}")
+            logs.append(f"[WARN] mape_tunnel_sync の実行に失敗しました: {(err_t or out_t).strip()}")
     return ret_t == 0
 
 

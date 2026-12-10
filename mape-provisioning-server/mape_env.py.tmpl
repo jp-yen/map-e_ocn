@@ -1,0 +1,53 @@
+# =============================================================================
+# mape_env.py : Perl ジェネレータ (gen_mape_mod.pl) によって生成される環境定数
+#   (mape-provisioning-server/mape_env.py.tmpl -> mape_env.py)
+# =============================================================================
+
+BASE_SUBNET          = "${BASE_SUBNET}"
+BR_IPV4_ADDR         = "${BR_IPV4_ADDR}"
+BR_IPV4_POOL         = "${BR_IPV4_POOL}"
+BR_IPV4_MASK         = "${BR_IPV4_MASK}"
+BR_IPV6              = "${BR_IPV6}"
+MAPE_IF              = "${MAPE_IF}"
+SLAAC_BR_BASE        = "${SLAAC_BR_BASE}"
+PD_POOL              = "${PD_POOL}"
+SLAAC_FIX_BR_PREFIX  = "${SLAAC_FIX_BR_PREFIX}"
+PD_FIX_POOL          = "${PD_FIX_POOL}"
+MAPE_PD_PREFIX       = "${MAPE_PD_PREFIX}"
+MAPE_PD_FIX_PREFIX   = "${MAPE_PD_FIX_PREFIX}"
+SLAAC_DYN_VLANS      = "${SLAAC_DYN_VLANS}"
+PD_DYN_VLANS         = "${PD_DYN_VLANS}"
+SLAAC_FIX_VLANS      = "${SLAAC_FIX_VLANS}"
+PD_FIX_VLANS         = "${PD_FIX_VLANS}"
+HGW_BR_BASE          = "${HGW_BR_BASE}"
+HGW_PD_DELEGATED_LEN = "${HGW_PD_DELEGATED_LEN}"
+HGW_FIX_BR_BASE      = "${HGW_FIX_BR_BASE}"
+BR_GATEWAY           = "${BR_GATEWAY}"
+MAPE_HGW_PREFIX      = "${MAPE_HGW_PREFIX}"
+MAPE_HGW_FIX_PREFIX  = "${MAPE_HGW_FIX_PREFIX}"
+HGW_VLANS            = "${HGW_VLANS}"
+HGW_FIX_VLANS        = "${HGW_FIX_VLANS}"
+
+CFG = {
+    'BASE_SUBNET': BASE_SUBNET,
+    'SLAAC_BR_BASE': SLAAC_BR_BASE,
+    'PD_POOL': PD_POOL,
+    'SLAAC_FIX_BR_PREFIX': SLAAC_FIX_BR_PREFIX,
+    'PD_FIX_POOL': PD_FIX_POOL,
+    'MAPE_PD_PREFIX': MAPE_PD_PREFIX,
+    'MAPE_PD_FIX_PREFIX': MAPE_PD_FIX_PREFIX,
+    'HGW_BR_BASE': HGW_BR_BASE,
+    'HGW_PD_DELEGATED_LEN': HGW_PD_DELEGATED_LEN,
+    'HGW_FIX_BR_BASE': HGW_FIX_BR_BASE,
+    'BR_GATEWAY': BR_GATEWAY,
+    'MAPE_HGW_PREFIX': MAPE_HGW_PREFIX,
+    'MAPE_HGW_FIX_PREFIX': MAPE_HGW_FIX_PREFIX,
+    'SLAAC_DYN_VLANS': [int(x) for x in SLAAC_DYN_VLANS.split() if x.isdigit()],
+    'PD_DYN_VLANS': [int(x) for x in PD_DYN_VLANS.split() if x.isdigit()],
+    'SLAAC_FIX_VLANS': [int(x) for x in SLAAC_FIX_VLANS.split() if x.isdigit()],
+    'PD_FIX_VLANS': [int(x) for x in PD_FIX_VLANS.split() if x.isdigit()],
+    'HGW_VLANS': [int(x) for x in HGW_VLANS.split() if x.isdigit()],
+    'HGW_FIX_VLANS': [int(x) for x in HGW_FIX_VLANS.split() if x.isdigit()],
+}
+
+_CFG = CFG

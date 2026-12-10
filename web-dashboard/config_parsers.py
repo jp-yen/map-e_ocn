@@ -6,7 +6,44 @@ map-e.conf / pppoe.conf / map-e-static-ip.conf / ddns.conf のパースを担当
 
 import os
 import re
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, Iterable, Iterator, List, Optional
+
+from constants import WORKSPACE_DIR
+
+
+def resolve_config_path(
+    filename: str,
+    workspace_dir: Optional[str] = None,
+    fallback_paths: Iterable[str] = (),
+    env_var: Optional[str] = None,
+) -> Optional[str]:
+    """
+    設定ファイルの探索パスを統一ルールで解決し、最初に存在するファイルパスを返す。
+      1. 環境変数 env_var (設定されており、ファイルが存在する場合)
+      2. workspace_dir (省略時は WORKSPACE_DIR) 配下の filename
+      3. fallback_paths に指定された候補パス
+    """
+    candidates: List[str] = []
+    if env_var:
+        env_val = (os.environ.get(env_var) or "").strip()
+        if env_val:
+            candidates.append(env_val)
+    base_dir = workspace_dir or WORKSPACE_DIR
+    if base_dir:
+        candidates.append(os.path.join(base_dir, filename))
+    for path in fallback_paths:
+        if path:
+            candidates.append(path)
+
+    seen = set()
+    for path in candidates:
+        norm = os.path.normpath(path)
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if os.path.exists(path):
+            return path
+    return None
 
 
 def _iter_conf_lines(path: str) -> Iterator[str]:

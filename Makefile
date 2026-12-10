@@ -53,7 +53,6 @@ SYSTEM_TARGETS = \
     system/interfaces \
     system/99-network-routing.conf \
     system/vrf-setup.sh \
-    system/mape-tunnel-sync \
     system/mape-tunnel-sync.service
 
 PPPOE_UNIFIED_DIR = pppoe/srv-unified
@@ -76,8 +75,7 @@ KEA_TARGETS = \
     kea-dhcp6/kea-map-e-hook
 
 MPE_TARGETS = \
-    mape-provisioning-server/mape-provisioning-server \
-    mape-provisioning-server/mape_calc
+    mape-provisioning-server/mape_env.py
 
 # 証明書は Perl 生成対象外 (openssl で生成)
 CERT_TARGETS = \
@@ -210,10 +208,6 @@ system/99-network-routing.conf: GEN_SCRIPT = generator/gen_system_mod.pl
 system/99-network-routing.conf: GEN_MODE   = sysctl
 system/99-network-routing.conf: generator/gen_system_mod.pl generator/MapeCommon.pm
 
-system/mape-tunnel-sync:         GEN_SCRIPT      = generator/gen_mape_mod.pl
-system/mape-tunnel-sync:         GEN_MODE        = tunnel_sync
-system/mape-tunnel-sync:         GEN_CHMOD_AFTER = 1
-system/mape-tunnel-sync:         mape-provisioning-server/mape-tunnel-sync.tmpl generator/gen_mape_mod.pl
 system/mape-tunnel-sync.service: GEN_SCRIPT      = generator/gen_mape_mod.pl
 system/mape-tunnel-sync.service: GEN_MODE        = tunnel_sync_service
 system/mape-tunnel-sync.service: mape-provisioning-server/mape-tunnel-sync.service.tmpl
@@ -234,15 +228,9 @@ kea-dhcp6/kea-map-e-hook: GEN_SCRIPT     = generator/gen_kea_configs.pl
 kea-dhcp6/kea-map-e-hook: GEN_MODE       = hook
 kea-dhcp6/kea-map-e-hook: GEN_CHMOD_AFTER = 1
 
-mape-provisioning-server/mape_calc: GEN_SCRIPT      = generator/gen_mape_mod.pl
-mape-provisioning-server/mape_calc: GEN_MODE        = mape_calc
-mape-provisioning-server/mape_calc: mape-provisioning-server/mape_calc.tmpl
-mape-provisioning-server/mape_calc: GEN_CHMOD_AFTER = 1
-
-mape-provisioning-server/mape-provisioning-server: GEN_SCRIPT      = generator/gen_mape_mod.pl
-mape-provisioning-server/mape-provisioning-server: GEN_MODE        = provisioning-server
-mape-provisioning-server/mape-provisioning-server: mape-provisioning-server/mape-provisioning-server.tmpl
-mape-provisioning-server/mape-provisioning-server: GEN_CHMOD_AFTER = 1
+mape-provisioning-server/mape_env.py: GEN_SCRIPT = generator/gen_mape_mod.pl
+mape-provisioning-server/mape_env.py: GEN_MODE   = mape_env
+mape-provisioning-server/mape_env.py: mape-provisioning-server/mape_env.py.tmpl generator/gen_mape_mod.pl generator/MapeCommon.pm
 
 $(CERT_TARGETS): ensure_cert
 
@@ -369,10 +357,10 @@ install: check-root check_config
 	fi; \
 	echo "Installing MAP-E tunnel pre-registration (mape-tunnel-sync)..."; \
 	install -d -o root -g root -m 755 /usr/local/lib/mape-e; \
-	install -o root -g root -m 644 mape-provisioning-server/mape_calc /usr/local/lib/mape-e/mape_calc; \
+	install -o root -g root -m 644 mape-provisioning-server/mape_env.py mape-provisioning-server/mape_config.py mape-provisioning-server/mape_net.py mape-provisioning-server/mape_calc.py /usr/local/lib/mape-e/; \
 	if [ -f map-e-static-ip.conf ]; then install -o root -g root -m 644 map-e-static-ip.conf /etc/map-e-static-ip.conf; fi; \
 	if [ -f ddns.conf ]; then install -o root -g root -m 644 ddns.conf /etc/ddns.conf; fi; \
-	install -o root -g root -m 755 system/mape-tunnel-sync /usr/local/sbin/mape-tunnel-sync; \
+	install -o root -g root -m 755 mape-provisioning-server/mape_tunnel_sync.py /usr/local/sbin/mape-tunnel-sync; \
 	install -o root -g root -m 644 system/mape-tunnel-sync.service /etc/systemd/system/mape-tunnel-sync.service; \
 	systemctl daemon-reload 2>/dev/null || true; \
 	systemctl enable mape-tunnel-sync.service 2>/dev/null || true; \
@@ -388,10 +376,10 @@ install: check-root check_config
 	echo "Successfully installed host network settings and deployed Docker containers."
 
 tunnels: check-root
-	@if [ ! -x system/mape-tunnel-sync ] || [ ! -f mape-provisioning-server/mape_calc ]; then \
-	    echo "Error: system/mape-tunnel-sync がありません。先に 'make generate' を実行してください。" >&2; exit 1; \
+	@if [ ! -f mape-provisioning-server/mape_env.py ] || [ ! -f mape-provisioning-server/mape_tunnel_sync.py ]; then \
+	    echo "Error: mape-provisioning-server/mape_env.py がありません。先に 'make generate' を実行してください。" >&2; exit 1; \
 	fi
-	@MAPE_CALC=$(CURDIR)/mape-provisioning-server/mape_calc STATIC_IP_CONF=$(CURDIR)/map-e-static-ip.conf system/mape-tunnel-sync --interfaces /etc/network/interfaces
+	@STATIC_IP_CONF=$(CURDIR)/map-e-static-ip.conf PYTHONDONTWRITEBYTECODE=1 python3 mape-provisioning-server/mape_tunnel_sync.py --interfaces /etc/network/interfaces
 
 web-dashboard: check-user
 	@if [ ! -f docker-compose.yml ]; then $(MAKE) generate; fi

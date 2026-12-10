@@ -14,6 +14,7 @@
 """
 
 from config_parsers import (
+    resolve_config_path,
     parse_env_file,
     parse_pppoe_users,
     parse_static_ips,
@@ -42,6 +43,7 @@ from host_syncer import (
 from config_manager import ConfigManager
 
 __all__ = [
+    "resolve_config_path",
     "parse_env_file",
     "parse_pppoe_users",
     "parse_static_ips",
