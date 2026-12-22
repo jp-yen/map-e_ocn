@@ -17,7 +17,7 @@ DOMAIN="my.home"
 # =============================================================================
 MAPE_IF="ens19"
 # それぞれの方式で接続するVLAN番号（接続宣言VLAN）
-# ①SLAAC動的 / ②PD動的 / ③SLAAC固定 / ④PD固定 / ⑤HGW動的 / ⑥HGW固定 / PPPoE (※①③⑤⑥は1 VLAN 1台収容)
+# ①SLAAC動的 / ②PD動的 / ③SLAAC固定 / ④PD固定 / ⑤HGW動的 / ⑥HGW固定 / PPPoE (※1 VLAN 1台収容)
 SLAAC_DYN_VLANS="60 61"
 PD_DYN_VLANS="62"
 SLAAC_FIX_VLANS="63 64"
@@ -34,6 +34,8 @@ WEB_DASHBOARD_PORT="1600"
 
 # 外部接続 NAT (1: 有効, 0: 無効)
 NAT_ENABLED="0"
+# 外部接続 IPv6 NAT / NAT66 (1: 有効 [MGT_IF で RA 自動取得], 0: 無効)
+NAT6_ENABLED="0"
 
 BR_IF="dummy0"
 PROV_IF="dummy1"

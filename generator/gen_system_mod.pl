@@ -22,7 +22,8 @@ my %config = map { lc($_) => $ENV{$_} } keys %ENV;
 # --- 99-network-routing.conf の生成関数 ---
 sub generate_sysctl {
     my ($c) = @_;
-    my $mgt_if = $c->{mgt_if};
+    my $mgt_if       = $c->{mgt_if};
+    my $nat6_enabled = (defined $c->{nat6_enabled} && $c->{nat6_enabled} eq '1') ? '1' : '0';
 
     print "# =============================================================================\n";
     print "# /etc/sysctl.d/99-network-routing.conf (Generated via gen_system_mod.pl)\n";
@@ -31,8 +32,15 @@ sub generate_sysctl {
     print "net.ipv6.conf.all.forwarding = 1\n";
     print "net.ipv6.conf.default.forwarding = 1\n";
     print "net.ipv4.ip_forward = 1\n\n";
-    print "# --- 不要なIPv6無効化 (管理用インターフェースの隔離) ---\n";
-    print "net.ipv6.conf.${mgt_if}.disable_ipv6 = 1\n\n";
+    if ($nat6_enabled eq '1') {
+        print "# --- 管理用インターフェースの IPv6 有効化 (外部 IPv6 NAT66 / RA 自動取得) ---\n";
+        print "net.ipv6.conf.${mgt_if}.disable_ipv6 = 0\n";
+        print "net.ipv6.conf.${mgt_if}.accept_ra = 2\n";
+        print "net.ipv6.conf.${mgt_if}.autoconf = 1\n\n";
+    } else {
+        print "# --- 不要なIPv6無効化 (管理用インターフェースの隔離) ---\n";
+        print "net.ipv6.conf.${mgt_if}.disable_ipv6 = 1\n\n";
+    }
     print "# --- 逆経路フィルタ (rp_filter) の最適化 ---\n";
     print "net.ipv4.conf.default.rp_filter = 0\n";
     print "net.ipv4.conf.all.rp_filter = 0\n\n";

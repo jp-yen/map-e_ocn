@@ -106,6 +106,7 @@ class ConfigManager:
             "PPPOE_IP_POOL": raw.get("PPPOE_IP_POOL", ""),
             "WEB_DASHBOARD_PORT": raw.get("WEB_DASHBOARD_PORT", "1600"),
             "NAT_ENABLED": raw.get("NAT_ENABLED", "0"),
+            "NAT6_ENABLED": raw.get("NAT6_ENABLED", "0"),
         }
 
         for u in common_users:
@@ -237,6 +238,9 @@ class ConfigManager:
                     if "NAT_ENABLED" not in stg.get("low_layer", {}):
                         live = live_config if live_config is not None else cls.get_live_config()
                         stg.setdefault("low_layer", {})["NAT_ENABLED"] = live.get("low_layer", {}).get("NAT_ENABLED", "0")
+                    if "NAT6_ENABLED" not in stg.get("low_layer", {}):
+                        live = live_config if live_config is not None else cls.get_live_config()
+                        stg.setdefault("low_layer", {})["NAT6_ENABLED"] = live.get("low_layer", {}).get("NAT6_ENABLED", "0")
                     return stg
             except Exception:
                 pass

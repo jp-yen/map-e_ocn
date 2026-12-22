@@ -41,6 +41,7 @@ my $pppoe_ip_pool      = $ENV{PPPOE_IP_POOL} || '';
 my $web_dashboard_port = $ENV{WEB_DASHBOARD_PORT};
 my $mgt_if             = $ENV{MGT_IF} || 'ens3';
 my $nat_enabled        = defined $ENV{NAT_ENABLED} ? $ENV{NAT_ENABLED} : '0';
+my $nat6_enabled       = defined $ENV{NAT6_ENABLED} ? $ENV{NAT6_ENABLED} : '0';
 my $br_ipv4_addr       = $ENV{BR_IPV4_ADDR} || '';
 
 sub get_all_services {
@@ -593,6 +594,7 @@ EOF
       - TZ=JST-9
       - MGT_IF=$mgt_if
       - NAT_ENABLED=$nat_enabled
+      - NAT6_ENABLED=$nat6_enabled
     volumes:
       - /etc/localtime:/etc/localtime:ro
 

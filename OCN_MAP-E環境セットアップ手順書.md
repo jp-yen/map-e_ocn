@@ -21,17 +21,18 @@
 | | `DOMAIN` | `example.com` | ドメイン名 |
 | | `WEB_DASHBOARD_PORT` | `1600` | Web 統合ダッシュボード待受ポート |
 | | `NAT_ENABLED` | **`0`** | **外部接続 Central NAT のデフォルト設定（0: 無効）** |
+| | `NAT6_ENABLED` | **`0`** | **外部接続 IPv6 Central NAT / NAT66 のデフォルト設定（0: 無効、有効時は `MGT_IF` で RA 自動取得）** |
 | **WAN / MAP-E 基幹** | `MAPE_IF` | `eth1` | CE群を収容する WAN 物理トランクポート |
 | | `BASE_SUBNET` | `5f00:3aa` | 基幹 IPv6 プレフィックス (/32固定) |
 | | `BR_IPV4_POOL` | `198.51.0.0/16` | **CEへ払い出す動的 IPv4 プール（アドレス衝突防止のため /16 固定）** |
 | | `BR_IPV4_ADDR` | `192.0.2.1` | BR IPv4 アドレス (RFC 5737 TEST-NET-1) |
 | | `OCN_IPV6_DNS_IPS` | `2001:380:0:104::8 2001:380:0:4::8` | OCN 商用 IPv6 DNS 模擬アドレス（`dummy1` に `/128` 付与し、既存 BIND9 コンテナで応答・フォワーディング） |
-| **方式別 VLAN** | `SLAAC_DYN_VLANS` | `101 102` | ① SLAAC動的用 VLAN（代表接続例: VLAN `101`、1VLAN 1台収容） |
-| | `PD_DYN_VLANS` | `103 104` | ② DHCPv6-PD動的用 VLAN（代表接続例: VLAN `103`、1VLAN 1台収容） |
-| | `SLAAC_FIX_VLANS` | `105` | ③ SLAAC固定用 VLAN（代表接続例: VLAN `105`、1VLAN 1台収容） |
-| | `PD_FIX_VLANS` | `106` | ④ DHCPv6-PD固定用 VLAN（代表接続例: VLAN `106`、1VLAN 1台収容） |
-| | `HGW_VLANS` | `108 109` | ⑤ HGW配下模擬 動的用 VLAN（RA /64 + DHCP-PD /60 併用、1VLAN 1台収容） |
-| | `HGW_FIX_VLANS` | `110 111` | ⑥ HGW配下模擬 固定IPv4用 VLAN（RA /64 + DHCP-PD /60 + 固定IPv4、1VLAN 1台収容） |
+| **方式別 VLAN**<br>(1 VLAN 1台収容) | `SLAAC_DYN_VLANS` | `101 102` | ① SLAAC動的用 VLAN（代表接続例: VLAN `101`） |
+| | `PD_DYN_VLANS` | `103 104` | ② DHCPv6-PD動的用 VLAN（代表接続例: VLAN `103`） |
+| | `SLAAC_FIX_VLANS` | `105` | ③ SLAAC固定用 VLAN（代表接続例: VLAN `105`） |
+| | `PD_FIX_VLANS` | `106` | ④ DHCPv6-PD固定用 VLAN（代表接続例: VLAN `106`） |
+| | `HGW_VLANS` | `108 109` | ⑤ HGW配下模擬 動的用 VLAN（RA /64 + DHCP-PD /60 併用） |
+| | `HGW_FIX_VLANS` | `110 111` | ⑥ HGW配下模擬 固定IPv4用 VLAN（RA /64 + DHCP-PD /60 + 固定IPv4） |
 | | `PPPOE_VLANS` | `107` | PPPoE接続用 VLAN（マルチサービス収容） |
 
 ※`5f00:3aa` は廃止された6boneネットワーク用アドレスです。
@@ -206,6 +207,7 @@ BASE_SUBNET="5f00:3aa"             # 基幹IPv6プレフィックス (ヘクス�
 BR_IPV4_POOL="198.51.0.0/16"       # CEへ払い出す動的IPv4プール (/16固定)
 BR_IPV4_ADDR="192.0.2.1"           # BR IPv4 アドレス
 NAT_ENABLED="0"                    # Central NAT (0: 無効, 1: 有効)
+NAT6_ENABLED="0"                   # Central IPv6 NAT / NAT66 (0: 無効, 1: 有効 [MGT_IF で RA 自動取得])
 ```
 
 #### Step B-1.5: 個別マッピング定義 【任意】

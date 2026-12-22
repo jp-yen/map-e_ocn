@@ -181,6 +181,10 @@ function bindConfigToForm(cfg) {
   if (elNat) {
     elNat.checked = (ll.NAT_ENABLED === '1' || ll.NAT_ENABLED === true || ll.NAT_ENABLED === 1);
   }
+  const elNat6 = document.getElementById('cfg_NAT6_ENABLED');
+  if (elNat6) {
+    elNat6.checked = (ll.NAT6_ENABLED === '1' || ll.NAT6_ENABLED === true || ll.NAT6_ENABLED === 1);
+  }
 
   // 2. PPPoE
   renderPPPoEConfigTab();
@@ -388,6 +392,10 @@ function readFormValuesToStaging() {
   const elNatForm = document.getElementById('cfg_NAT_ENABLED');
   if (elNatForm) {
     currentConfigStaging.low_layer.NAT_ENABLED = elNatForm.checked ? '1' : '0';
+  }
+  const elNat6Form = document.getElementById('cfg_NAT6_ENABLED');
+  if (elNat6Form) {
+    currentConfigStaging.low_layer.NAT6_ENABLED = elNat6Form.checked ? '1' : '0';
   }
 
   // 3. IPoE Common
