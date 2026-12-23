@@ -369,8 +369,10 @@ install: check-root check_config
 	systemctl stop bind9 radvd kea-dhcp6-server chrony syslog-ng 2>/dev/null || true; \
 	systemctl disable bind9 radvd kea-dhcp6-server chrony syslog-ng 2>/dev/null || true; \
 	if command -v docker >/dev/null 2>&1 && [ -f docker-compose.yml ]; then \
-	    echo "Building and starting containers via docker compose..."; \
-	    docker compose up -d --build; \
+	    echo "Pulling & building containers via docker compose (2 containers at a time)..."; \
+	    docker compose pull --ignore-buildable --policy missing; \
+	    printf '%s\n' axosyslog chrony radvd central-nat mape-provisioning-server pppoe-server web-dashboard | xargs -n 2 docker compose build; \
+	    docker compose up -d; \
 	    docker exec bind9 rndc reconfig >/dev/null 2>&1 || true; \
 	fi; \
 	echo "Successfully installed host network settings and deployed Docker containers."
@@ -383,9 +385,9 @@ tunnels: check-root
 
 web-dashboard: check-user
 	@if [ ! -f docker-compose.yml ]; then $(MAKE) generate; fi
-	@echo "Pulling & building container images (初回は数分かかります)..."
+	@echo "Pulling & building container images (2コンテナずつビルドします。初回は数分かかります)..."
 	docker compose pull --ignore-buildable --policy missing
-	docker compose build
+	printf '%s\n' axosyslog chrony radvd central-nat mape-provisioning-server pppoe-server web-dashboard | xargs -n 2 docker compose build
 	@echo "Starting Web Dashboard container..."
 	docker compose up -d web-dashboard
 	@echo "Web Dashboard is ready: http://localhost:1600/"
