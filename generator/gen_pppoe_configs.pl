@@ -142,6 +142,7 @@ ${comment_line}  pppoe-server:
     build:
       context: ./pppoe
       dockerfile: Dockerfile
+      network: host
     network_mode: host
     privileged: true
     restart: always
@@ -397,6 +398,7 @@ services:
     build:
       context: ./syslog-ng
       dockerfile: Dockerfile
+      network: host
     network_mode: host
     restart: always
     logging: *docker-logging
@@ -416,6 +418,7 @@ services:
     build:
       context: ./chrony
       dockerfile: Dockerfile
+      network: host
     network_mode: host
     cap_add:
       - SYS_TIME
@@ -467,6 +470,7 @@ services:
     build:
       context: ./radvd
       dockerfile: Dockerfile
+      network: host
     network_mode: host
     privileged: true
     restart: always
@@ -509,6 +513,7 @@ services:
     build:
       context: ./mape-provisioning-server
       dockerfile: Dockerfile
+      network: host
     network_mode: host
     privileged: true
     restart: always
@@ -553,6 +558,7 @@ EOF
     build:
       context: ./web-dashboard
       dockerfile: Dockerfile
+      network: host
     network_mode: host
     pid: host
     privileged: true
@@ -586,6 +592,7 @@ EOF
     build:
       context: ./nat
       dockerfile: Dockerfile
+      network: host
     network_mode: host
     privileged: true
     restart: always
