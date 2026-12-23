@@ -1,15 +1,17 @@
-FROM python:3.15-slim
+FROM debian:trixie-slim
 
-# Install system utilities: iproute2 (ip command), procps (ps/kill), iputils-ping (ping), sudo
+# Install runtime and system utilities (Debian base shared with pppoe-server)
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        python3 \
         iproute2 \
         procps \
         iputils-ping \
         fping \
         make \
         perl \
+        openssl \
         sudo \
         nftables \
     && rm -rf /var/lib/apt/lists/*

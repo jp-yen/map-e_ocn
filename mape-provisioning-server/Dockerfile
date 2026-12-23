@@ -1,7 +1,7 @@
-FROM python:3.15-alpine
+FROM alpine:latest
 
 RUN apk update && apk upgrade && \
-    apk add --no-cache iproute2 bind-tools nftables
+    apk add --no-cache python3 iproute2 bind-tools nftables
 
 WORKDIR /app
 
@@ -13,4 +13,4 @@ RUN chmod +x /app/mape_provisioning_server.py
 
 EXPOSE 443
 
-ENTRYPOINT ["/usr/local/bin/python3", "/app/mape_provisioning_server.py"]
+ENTRYPOINT ["python3", "/app/mape_provisioning_server.py"]

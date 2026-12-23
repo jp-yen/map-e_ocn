@@ -1,8 +1,8 @@
-FROM ghcr.io/axoflow/axosyslog:4.29.0
+FROM alpine:latest
 
-# パッケージ更新と logrotate のインストール
+# syslog-ng (SCL含む) と logrotate のインストール
 RUN apk update && apk upgrade && \
-    apk add --no-cache logrotate
+    apk add --no-cache syslog-ng syslog-ng-scl logrotate tzdata
 
 # 設定ファイルとエントリポイントスクリプトを配置
 COPY logrotate.conf /etc/logrotate.d/syslog-ng

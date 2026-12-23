@@ -383,8 +383,11 @@ tunnels: check-root
 
 web-dashboard: check-user
 	@if [ ! -f docker-compose.yml ]; then $(MAKE) generate; fi
+	@echo "Pulling & building container images (初回は数分かかります)..."
+	docker compose pull --ignore-buildable --policy missing
+	docker compose build
 	@echo "Starting Web Dashboard container..."
-	docker compose up -d --build web-dashboard
+	docker compose up -d web-dashboard
 	@echo "Web Dashboard is ready: http://localhost:1600/"
 
 up:
