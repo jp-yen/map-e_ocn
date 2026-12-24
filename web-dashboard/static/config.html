@@ -66,14 +66,14 @@
           <div class="config-toggle-card" style="margin-bottom: 12px;">
             <div class="config-toggle-info">
               <div class="config-toggle-title">
-                <span>🌐</span> 外部接続 Central NAT (NAT_ENABLED)
+                <span>🌐</span> 外部接続 Central NAT (NAT4_ENABLED)
               </div>
               <div class="config-toggle-desc">
                 MAP-E (mpe-common) および PPPoE クライアントからの IPv4 トラフィックを、管理インターフェース (MGT_IF) 経由で外部ネットワークへ NAT (MASQUERADE) 接続します。
               </div>
             </div>
             <label class="ui-toggle-switch">
-              <input type="checkbox" id="cfg_NAT_ENABLED" onchange="onConfigInputChanged()">
+              <input type="checkbox" id="cfg_NAT4_ENABLED" onchange="onConfigInputChanged()">
               <span class="ui-toggle-slider"></span>
             </label>
           </div>
@@ -126,8 +126,8 @@
               <div class="config-hint">ひかり電話あり固定 IPv4 (DHCPv6-PD固定)</div>
             </div>
             <div class="config-form-group">
-              <label class="config-label">⑤ HGW 動的 VLAN (HGW_VLANS)</label>
-              <input type="text" class="config-input" id="cfg_HGW_VLANS" placeholder="例: 851"
+              <label class="config-label">⑤ HGW 動的 VLAN (HGW_DYN_VLANS)</label>
+              <input type="text" class="config-input" id="cfg_HGW_DYN_VLANS" placeholder="例: 851"
                 oninput="onConfigInputChanged()">
               <div class="config-hint">HGW配下模擬 動的 IPv4 (RA /64 + DHCP-PD /60 併用)</div>
             </div>
@@ -136,6 +136,14 @@
               <input type="text" class="config-input" id="cfg_HGW_FIX_VLANS" placeholder="例: 852"
                 oninput="onConfigInputChanged()">
               <div class="config-hint">HGW配下模擬 固定 IPv4 (RA /64 + DHCP-PD /60 併用)</div>
+            </div>
+            <div class="config-form-group" style="grid-column: 1 / -1;">
+              <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; user-select:none; font-size:13px; font-weight:600; color:var(--text-strong);">
+                <input type="checkbox" id="cfg_PPPOE_UNTAG" onchange="onConfigInputChanged()"
+                  style="width:16px; height:16px; cursor:pointer; accent-color:var(--accent-cyan);">
+                <span>Untag で PPPoE を待ち受ける (PPPOE_UNTAG)</span>
+              </label>
+              <div class="config-hint">チェックを入れると アクセス網側インターフェース（ACCESS_IF）でタグなし PPPoE を直接待ち受けます。下記のタグ付き VLAN（PPPOE_VLANS / MAP-E VLAN）と同時併用も可能です。</div>
             </div>
             <div class="config-form-group" style="grid-column: 1 / -1;">
               <label class="config-label">PPPoE 収容 VLAN (PPPOE_VLANS)</label>
@@ -154,8 +162,8 @@
             <div class="config-accordion-body">
               <div class="config-grid-2">
                 <div class="config-form-group">
-                  <label class="config-label">WAN 物理インターフェース名 (MAPE_IF)</label>
-                  <input type="text" class="config-input" id="cfg_MAPE_IF" placeholder="eth1"
+                  <label class="config-label">アクセス網側インターフェース (ACCESS_IF)</label>
+                  <input type="text" class="config-input" id="cfg_ACCESS_IF" placeholder="eth1"
                     oninput="onConfigInputChanged()">
                   <div class="config-hint">各 VLAN サブインターフェースの親となる物理NIC</div>
                 </div>
@@ -414,8 +422,8 @@
                   <div class="config-hint">BR の Interface ID に埋め込まれる IPv4 (100.127.255.255)</div>
                 </div>
                 <div class="config-form-group">
-                  <label class="config-label" style="color:var(--accent-cyan);">動的 IPv4 払い出しプール (BR_IPV4_POOL)</label>
-                  <input type="text" class="config-input" id="cfg_BR_IPV4_POOL" placeholder="10.218.0.0/16"
+                  <label class="config-label" style="color:var(--accent-cyan);">動的 IPv4 払い出しプール (MAPE_DYN_IPV4_POOL)</label>
+                  <input type="text" class="config-input" id="cfg_MAPE_DYN_IPV4_POOL" placeholder="10.218.0.0/16"
                     style="font-weight:600;" oninput="onConfigInputChanged()">
                   <div class="config-hint">動的クライアント（SLAAC動的 / DHCP-PD動的）へ払い出す IPv4 プール（CIDR表記）</div>
                 </div>
@@ -433,11 +441,11 @@
                   <div class="config-hint">Option 94 / プロビジョニング用ドメイン</div>
                 </div>
                 <div class="config-form-group">
-                  <label class="config-label">BR用ゲートウェイ サフィックス (BR_GATEWAY)</label>
-                  <input type="text" class="config-input" id="cfg_BR_GATEWAY" placeholder="::ff0a"
+                  <label class="config-label">BR用ゲートウェイ サフィックス (BR_GW_SUFFIX)</label>
+                  <input type="text" class="config-input" id="cfg_BR_GW_SUFFIX" placeholder="::ff0a"
                     oninput="onConfigInputChanged()">
                   <div class="config-hint">SLAAC / HGW 各方式の VLAN インターフェースに付与するゲートウェイ IPv6 サフィックス</div>
-                  <div class="config-current-value" id="cur_BR_GATEWAY" style="display:grid; grid-template-columns: auto 1fr; gap: 2px 10px; line-height: 1.5; padding: 6px 10px;">
+                  <div class="config-current-value" id="cur_BR_GW_SUFFIX" style="display:grid; grid-template-columns: auto 1fr; gap: 2px 10px; line-height: 1.5; padding: 6px 10px;">
                     <span style="color:var(--text-muted); font-weight:500;">SLAAC動的:</span><span>2400:4150:1000::ff0a</span>
                     <span style="color:var(--text-muted); font-weight:500;">SLAAC固定:</span><span>2400:4150:3000::ff0a</span>
                     <span style="color:var(--text-muted); font-weight:500;">HGW動的:</span><span>2400:4150:5000::ff0a</span>
@@ -473,23 +481,23 @@
             </div>
             <div class="info-card-blue" style="margin-bottom: 14px;">
               <div style="font-weight:700; margin-bottom:4px; font-size:13px;">ℹ️ SLAAC 方式（個別事前設定不要）</div>
-              CE（端末ルーター）は radvd が広告する IPv6 プレフィックスから自律的に IPv6 アドレスを生成し、<code>BR_IPV4_POOL</code> と CE IPv6 アドレスから IPv4 アドレスと PSID を自動算出します。<br>
+              CE（端末ルーター）は radvd が広告する IPv6 プレフィックスから自律的に IPv6 アドレスを生成し、<code>MAPE_DYN_IPV4_POOL</code> と CE IPv6 アドレスから IPv4 アドレスと PSID を自動算出します。<br>
               固定IPや端末備考の登録は「<strong>3️⃣ IPoE 共通</strong>」タブで行えます。
             </div>
             <div class="config-grid-2">
               <div class="config-form-group">
-                <label class="config-label">SLAAC 動的 ベース (SLAAC_BR_BASE)</label>
-                <input type="text" class="config-input" id="cfg_SLAAC_BR_BASE" placeholder="1000"
+                <label class="config-label">SLAAC 動的 ベース (SLAAC_DYN_PREFIX_BASE)</label>
+                <input type="text" class="config-input" id="cfg_SLAAC_DYN_PREFIX_BASE" placeholder="1000"
                   oninput="onConfigInputChanged()">
                 <div class="config-hint">動的 RA /64 広報プレフィックス起点（例: 1000 + VLAN）</div>
-                <div class="config-current-value" id="cur_SLAAC_BR_BASE">2400:4150:1000::/64</div>
+                <div class="config-current-value" id="cur_SLAAC_DYN_PREFIX_BASE">2400:4150:1000::/64</div>
               </div>
               <div class="config-form-group">
-                <label class="config-label">SLAAC 固定 ベース (SLAAC_FIX_BR_PREFIX)</label>
-                <input type="text" class="config-input" id="cfg_SLAAC_FIX_BR_PREFIX" placeholder="3000"
+                <label class="config-label">SLAAC 固定 ベース (SLAAC_FIX_PREFIX_BASE)</label>
+                <input type="text" class="config-input" id="cfg_SLAAC_FIX_PREFIX_BASE" placeholder="3000"
                   oninput="onConfigInputChanged()">
                 <div class="config-hint">固定IP用 RA /64 広報プレフィックス起点（例: 3000 + VLAN）</div>
-                <div class="config-current-value" id="cur_SLAAC_FIX_BR_PREFIX">2400:4150:3000::/64</div>
+                <div class="config-current-value" id="cur_SLAAC_FIX_PREFIX_BASE">2400:4150:3000::/64</div>
               </div>
             </div>
           </div>
@@ -501,22 +509,22 @@
             </div>
             <div class="info-card-blue" style="margin-bottom: 14px;">
               <div style="font-weight:700; margin-bottom:4px; font-size:13px;">ℹ️ DHCP-PD 方式（個別事前設定不要）</div>
-              CE が DHCPv6-PD リクエストを送信すると、VLAN ごとに割り当てられた /56 プレフィックス（<code>${BASE_SUBNET}:${PD_POOL+VLAN}:${PSID}00::/56</code>）が委譲され、EA-bits から IPv4 と PSID が一意に算出されます。
+              CE が DHCPv6-PD リクエストを送信すると、VLAN ごとに割り当てられた /56 プレフィックス（<code>${BASE_SUBNET}:${PD_DYN_PREFIX_BASE+VLAN}:${PSID}00::/56</code>）が委譲され、EA-bits から IPv4 と PSID が一意に算出されます。
             </div>
             <div class="config-grid-2">
               <div class="config-form-group">
-                <label class="config-label">動的 プレフィックスプール (PD_POOL)</label>
-                <input type="text" class="config-input" id="cfg_PD_POOL" placeholder="2000"
+                <label class="config-label">動的 プレフィックスプール (PD_DYN_PREFIX_BASE)</label>
+                <input type="text" class="config-input" id="cfg_PD_DYN_PREFIX_BASE" placeholder="2000"
                   oninput="onConfigInputChanged()">
                 <div class="config-hint">動的 PD クライアントへ貸し出す /56 プール帯（第3ヘクステット）</div>
-                <div class="config-current-value" id="cur_PD_POOL">2400:4150:2000::/56</div>
+                <div class="config-current-value" id="cur_PD_DYN_PREFIX_BASE">2400:4150:2000::/56</div>
               </div>
               <div class="config-form-group">
-                <label class="config-label">固定 プレフィックスプール (PD_FIX_POOL)</label>
-                <input type="text" class="config-input" id="cfg_PD_FIX_POOL" placeholder="4000"
+                <label class="config-label">固定 プレフィックスプール (PD_FIX_PREFIX_BASE)</label>
+                <input type="text" class="config-input" id="cfg_PD_FIX_PREFIX_BASE" placeholder="4000"
                   oninput="onConfigInputChanged()">
                 <div class="config-hint">固定 PD クライアント用プール帯（第3ヘクステット）</div>
-                <div class="config-current-value" id="cur_PD_FIX_POOL">2400:4150:4000::/56</div>
+                <div class="config-current-value" id="cur_PD_FIX_PREFIX_BASE">2400:4150:4000::/56</div>
               </div>
             </div>
           </div>
@@ -533,18 +541,18 @@
             </div>
             <div class="config-grid-2">
               <div class="config-form-group">
-                <label class="config-label">HGW 動的 RA ベース (HGW_BR_BASE)</label>
-                <input type="text" class="config-input" id="cfg_HGW_BR_BASE" placeholder="5000"
+                <label class="config-label">HGW 動的 RA ベース (HGW_DYN_PREFIX_BASE)</label>
+                <input type="text" class="config-input" id="cfg_HGW_DYN_PREFIX_BASE" placeholder="5000"
                   oninput="onConfigInputChanged()">
                 <div class="config-hint">HGW 動的 WAN側 RA /64 起点（例: 5000 + VLAN）</div>
-                <div class="config-current-value" id="cur_HGW_BR_BASE">2400:4150:5000::/64</div>
+                <div class="config-current-value" id="cur_HGW_DYN_PREFIX_BASE">2400:4150:5000::/64</div>
               </div>
               <div class="config-form-group">
-                <label class="config-label">HGW 固定 RA ベース (HGW_FIX_BR_BASE)</label>
-                <input type="text" class="config-input" id="cfg_HGW_FIX_BR_BASE" placeholder="6000"
+                <label class="config-label">HGW 固定 RA ベース (HGW_FIX_PREFIX_BASE)</label>
+                <input type="text" class="config-input" id="cfg_HGW_FIX_PREFIX_BASE" placeholder="6000"
                   oninput="onConfigInputChanged()">
                 <div class="config-hint">HGW 固定 WAN側 RA /64 起点（例: 6000 + VLAN）</div>
-                <div class="config-current-value" id="cur_HGW_FIX_BR_BASE">2400:4150:6000::/64</div>
+                <div class="config-current-value" id="cur_HGW_FIX_PREFIX_BASE">2400:4150:6000::/64</div>
               </div>
             </div>
           </div>
@@ -692,9 +700,9 @@
   <script src="/js/bearded-themes.js?v=20261004_banana"></script>
   <script src="/js/theme-manager.js?v=20261004_banana"></script>
   <script src="/js/tables.js"></script>
-  <script src="/js/config-editor.js?v=20261211_refactor"></script>
+  <script src="/js/config-editor.js?v=20261224_rename_vars"></script>
   <script src="/js/config-actions.js?v=20261211_refactor"></script>
   <script src="/js/config-pppoe.js?v=20261203_refactor"></script>
-  <script src="/js/config-ipoe.js?v=20261205_vlan_select"></script>
+  <script src="/js/config-ipoe.js?v=20261224_rename_vars"></script>
 </body>
 </html>

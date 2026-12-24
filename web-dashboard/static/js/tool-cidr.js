@@ -359,9 +359,9 @@ function collectExistingEntriesFromConfig(cfg) {
   };
 
   // IPoE (MAP-E) 動的IPプール
-  const brPool = cfg.ipoe_common?.BR_IPV4_POOL;
+  const brPool = cfg.ipoe_common?.MAPE_DYN_IPV4_POOL;
   if (brPool) {
-    pushEntry(brPool, "MAP-E 動的プール", "pool", "BR_IPV4_POOL");
+    pushEntry(brPool, "MAP-E 動的プール", "pool", "MAPE_DYN_IPV4_POOL");
   }
 
   // IPoE (MAP-E) 固定IP一覧

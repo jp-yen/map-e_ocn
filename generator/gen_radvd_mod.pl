@@ -10,18 +10,18 @@ use MapeCommon qw(calc_vlan_prefix build_vlan_segments check_config);
 sub generate_radvd {
     my ($c) = @_;
 
-    my $mape_if             = $c->{mape_if};
+    my $access_if           = $c->{access_if};
     my $base_subnet         = $c->{base_subnet};
-    my $slaac_br_base       = $c->{slaac_br_base};
-    my $slaac_fix_br_prefix = $c->{slaac_fix_br_prefix};
+    my $slaac_dyn_prefix_base       = $c->{slaac_dyn_prefix_base};
+    my $slaac_fix_prefix_base = $c->{slaac_fix_prefix_base};
     my $slaac_dyn_vlans     = $c->{slaac_dyn_vlans};
     my $pd_dyn_vlans        = $c->{pd_dyn_vlans};
     my $slaac_fix_vlans     = $c->{slaac_fix_vlans};
     my $pd_fix_vlans        = $c->{pd_fix_vlans};
-    my $hgw_vlans           = $c->{hgw_vlans};
-    my $hgw_br_base         = $c->{hgw_br_base};
+    my $hgw_dyn_vlans           = $c->{hgw_dyn_vlans};
+    my $hgw_dyn_prefix_base         = $c->{hgw_dyn_prefix_base};
     my $hgw_fix_vlans       = $c->{hgw_fix_vlans};
-    my $hgw_fix_br_base     = $c->{hgw_fix_br_base};
+    my $hgw_fix_prefix_base     = $c->{hgw_fix_prefix_base};
     my $mape_dns_ip         = $c->{mape_dns_ip};
     my $domain              = $c->{domain};
 
@@ -30,13 +30,13 @@ sub generate_radvd {
     print "# =============================================================================\n\n";
 
     foreach my $seg (build_vlan_segments([
-        { vlans => $slaac_dyn_vlans, type => 'slaac',     base => $slaac_br_base },
+        { vlans => $slaac_dyn_vlans, type => 'slaac',     base => $slaac_dyn_prefix_base },
         { vlans => $pd_dyn_vlans,    type => 'pd',        base => undef },
-        { vlans => $slaac_fix_vlans, type => 'slaac_fix', base => $slaac_fix_br_prefix },
+        { vlans => $slaac_fix_vlans, type => 'slaac_fix', base => $slaac_fix_prefix_base },
         { vlans => $pd_fix_vlans,    type => 'pd',        base => undef },
     ])) {
         my $vlan = $seg->{v};
-        my $vif = "$mape_if.$vlan";
+        my $vif = "$access_if.$vlan";
         my $prefix = ($seg->{t} eq 'slaac' || $seg->{t} eq 'slaac_fix')
             ? calc_vlan_prefix($base_subnet, $seg->{b}, $vlan)
             : undef;
@@ -45,24 +45,24 @@ sub generate_radvd {
     }
 
     # HGW配下模擬 動的 VLAN: RA /64 + AdvManagedFlag on (DHCPv6-PD /60 併用)
-    if ($hgw_br_base) {
+    if ($hgw_dyn_prefix_base) {
         foreach my $seg (build_vlan_segments([
-            { vlans => $hgw_vlans, type => 'hgw', base => $hgw_br_base },
+            { vlans => $hgw_dyn_vlans, type => 'hgw', base => $hgw_dyn_prefix_base },
         ])) {
             my $vlan = $seg->{v};
-            my $vif = "$mape_if.$vlan";
+            my $vif = "$access_if.$vlan";
             my $prefix = calc_vlan_prefix($base_subnet, $seg->{b}, $vlan);
             _print_radvd_hgw_block($vif, $prefix, $mape_dns_ip, $domain, $vlan, 0);
         }
     }
 
     # HGW配下模擬 固定IPv4 VLAN: RA /64 + AdvManagedFlag on (DHCPv6-PD /60 + 固定IPv4)
-    if ($hgw_fix_br_base) {
+    if ($hgw_fix_prefix_base) {
         foreach my $seg (build_vlan_segments([
-            { vlans => $hgw_fix_vlans, type => 'hgw_fix', base => $hgw_fix_br_base },
+            { vlans => $hgw_fix_vlans, type => 'hgw_fix', base => $hgw_fix_prefix_base },
         ])) {
             my $vlan = $seg->{v};
-            my $vif = "$mape_if.$vlan";
+            my $vif = "$access_if.$vlan";
             my $prefix = calc_vlan_prefix($base_subnet, $seg->{b}, $vlan);
             _print_radvd_hgw_block($vif, $prefix, $mape_dns_ip, $domain, $vlan, 1);
         }
@@ -159,18 +159,18 @@ check_config("$script_dir/../map-e.conf");
 
 # 設定変数をハッシュにマッピング
 my %config = (
-    mape_if             => $ENV{MAPE_IF},
+    access_if           => $ENV{ACCESS_IF},
     base_subnet         => $ENV{BASE_SUBNET},
-    slaac_br_base       => $ENV{SLAAC_BR_BASE},
-    slaac_fix_br_prefix => $ENV{SLAAC_FIX_BR_PREFIX},
+    slaac_dyn_prefix_base       => $ENV{SLAAC_DYN_PREFIX_BASE},
+    slaac_fix_prefix_base => $ENV{SLAAC_FIX_PREFIX_BASE},
     slaac_dyn_vlans     => $ENV{SLAAC_DYN_VLANS},
     pd_dyn_vlans        => $ENV{PD_DYN_VLANS},
     slaac_fix_vlans     => $ENV{SLAAC_FIX_VLANS},
     pd_fix_vlans        => $ENV{PD_FIX_VLANS},
-    hgw_vlans           => $ENV{HGW_VLANS},
-    hgw_br_base         => $ENV{HGW_BR_BASE},
+    hgw_dyn_vlans           => $ENV{HGW_DYN_VLANS},
+    hgw_dyn_prefix_base         => $ENV{HGW_DYN_PREFIX_BASE},
     hgw_fix_vlans       => $ENV{HGW_FIX_VLANS},
-    hgw_fix_br_base     => $ENV{HGW_FIX_BR_BASE},
+    hgw_fix_prefix_base     => $ENV{HGW_FIX_PREFIX_BASE},
     mape_dns_ip         => $ENV{MAPE_DNS_IP},
     domain              => $ENV{MAPE_DOMAIN_SEARCH} || $ENV{DOMAIN},
 );

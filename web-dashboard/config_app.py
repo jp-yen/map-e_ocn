@@ -84,10 +84,15 @@ class AppConfig:
         return {"br_ipv6": calc_br_ipv6(br_prefix, br_ipv4), "br_ipv4": br_ipv4}
 
     @property
+    def pppoe_untag(self) -> bool:
+        """PPPoE Untag（物理 IF 直接待受）が有効かどうかを返す"""
+        return self.get("PPPOE_UNTAG", "0") == "1"
+
+    @property
     def pppoe_vlans(self) -> List[str]:
         """アクティブな PPPoE VLAN ID のリストを返す（MAP-E VLAN を合算）"""
         vlan_set = {v.strip() for v in self.get("PPPOE_VLANS", "").split() if v.strip()}
-        for k in ["SLAAC_DYN_VLANS", "PD_DYN_VLANS", "SLAAC_FIX_VLANS", "PD_FIX_VLANS"]:
+        for k in ["SLAAC_DYN_VLANS", "PD_DYN_VLANS", "SLAAC_FIX_VLANS", "PD_FIX_VLANS", "HGW_DYN_VLANS", "HGW_FIX_VLANS"]:
             for v in self.get(k, "").split():
                 if v.strip().isdigit():
                     vlan_set.add(v.strip())
@@ -101,7 +106,7 @@ class AppConfig:
             "pd_dyn":    [v.strip() for v in self.get("PD_DYN_VLANS", "").split() if v.strip()],
             "slaac_fix": [v.strip() for v in self.get("SLAAC_FIX_VLANS", "").split() if v.strip()],
             "pd_fix":    [v.strip() for v in self.get("PD_FIX_VLANS", "").split() if v.strip()],
-            "hgw_dyn":   [v.strip() for v in self.get("HGW_VLANS", "").split() if v.strip()],
+            "hgw_dyn":   [v.strip() for v in self.get("HGW_DYN_VLANS", "").split() if v.strip()],
             "hgw_fix":   [v.strip() for v in self.get("HGW_FIX_VLANS", "").split() if v.strip()],
         }
 

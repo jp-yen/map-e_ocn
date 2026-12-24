@@ -9,7 +9,7 @@ import os
 import subprocess
 import syslog
 
-from mape_env import BR_IPV4_MASK, BR_IPV4_POOL
+from mape_env import BR_IPV4_MASK, MAPE_DYN_IPV4_POOL
 
 
 def resolve_conf_path(env_var, filename, default_etc_path):
@@ -49,11 +49,11 @@ def _normalize_mac(mac_str):
 
 
 def _get_ipv4_pool_network():
-    """BR_IPV4_POOL / BR_IPV4_MASK から IPv4Network オブジェクトを返す"""
-    if "/" in BR_IPV4_POOL:
-        return ipaddress.IPv4Network(BR_IPV4_POOL, strict=False)
+    """MAPE_DYN_IPV4_POOL / BR_IPV4_MASK から IPv4Network オブジェクトを返す"""
+    if "/" in MAPE_DYN_IPV4_POOL:
+        return ipaddress.IPv4Network(MAPE_DYN_IPV4_POOL, strict=False)
     mask = int(BR_IPV4_MASK) if BR_IPV4_MASK else 16
-    return ipaddress.IPv4Network(f"{BR_IPV4_POOL}/{mask}", strict=False)
+    return ipaddress.IPv4Network(f"{MAPE_DYN_IPV4_POOL}/{mask}", strict=False)
 
 
 def _expand_ipv6_prefix(clean_ip):

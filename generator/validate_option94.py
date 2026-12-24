@@ -109,24 +109,24 @@ def load_conf(path):
 
 def derive_vars(env):
     e = dict(env)
-    pool_raw = e.get("BR_IPV4_POOL", "")
+    pool_raw = e.get("MAPE_DYN_IPV4_POOL", "")
     if "/" in pool_raw:
         pool_ip, mask = pool_raw.split("/", 1)
-        e["BR_IPV4_POOL"] = pool_ip
+        e["MAPE_DYN_IPV4_POOL"] = pool_ip
         e["BR_IPV4_MASK"] = mask
     else:
         e.setdefault("BR_IPV4_MASK", "16")
     if not e.get("BR_IPV6") and e.get("BR_PREFIX") and e.get("BR_IPV4_ADDR"):
         e["BR_IPV6"] = calc_br_ipv6(e["BR_PREFIX"], e["BR_IPV4_ADDR"])
-    if e.get("BASE_SUBNET") and e.get("PD_POOL") and "MAPE_PD_PREFIX" not in e:
-        e["MAPE_PD_PREFIX"] = f"{e['BASE_SUBNET']}:{e['PD_POOL']}:"
-    if e.get("BASE_SUBNET") and e.get("PD_FIX_POOL") and "MAPE_PD_FIX_PREFIX" not in e:
-        e["MAPE_PD_FIX_PREFIX"] = f"{e['BASE_SUBNET']}:{e['PD_FIX_POOL']}:"
+    if e.get("BASE_SUBNET") and e.get("PD_DYN_PREFIX_BASE") and "MAPE_PD_PREFIX" not in e:
+        e["MAPE_PD_PREFIX"] = f"{e['BASE_SUBNET']}:{e['PD_DYN_PREFIX_BASE']}:"
+    if e.get("BASE_SUBNET") and e.get("PD_FIX_PREFIX_BASE") and "MAPE_PD_FIX_PREFIX" not in e:
+        e["MAPE_PD_FIX_PREFIX"] = f"{e['BASE_SUBNET']}:{e['PD_FIX_PREFIX_BASE']}:"
     if e.get("BASE_SUBNET") and "MAPE_HGW_PREFIX" not in e:
-        pfx = e.get("HGW_BR_BASE", "5000")
+        pfx = e.get("HGW_DYN_PREFIX_BASE", "5000")
         e["MAPE_HGW_PREFIX"] = f"{e['BASE_SUBNET']}:{pfx}:"
     if e.get("BASE_SUBNET") and "MAPE_HGW_FIX_PREFIX" not in e:
-        pfx = e.get("HGW_FIX_BR_BASE", "6000")
+        pfx = e.get("HGW_FIX_PREFIX_BASE", "6000")
         e["MAPE_HGW_FIX_PREFIX"] = f"{e['BASE_SUBNET']}:{pfx}:"
     return e
 
@@ -138,7 +138,7 @@ def derive_vars(env):
 def calc_dyn_option94(br_ipv6, pool_ip, base_subnet, base_hex, vlan):
     """
     動的接続方式の Option 94 期待値を計算して返す。
-    base_hex: SLAAC_BR_BASE, PD_POOL, HGW_BR_BASE のいずれか (十進数文字列)
+    base_hex: SLAAC_DYN_PREFIX_BASE, PD_DYN_PREFIX_BASE, HGW_DYN_PREFIX_BASE のいずれか (十進数文字列)
     """
     br_hex = ipv6_to_hex(br_ipv6)
 
@@ -181,8 +181,8 @@ def calc_dyn_option94(br_ipv6, pool_ip, base_subnet, base_hex, vlan):
 # ---------------------------------------------------------------------------
 
 def calc_fix_option94(br_ipv6, base_subnet, mac_ip, mac_mask,
-                      mode, vlan=0, slaac_fix_br_prefix="3000",
-                      pd_fix_pool="4000", hgw_fix_br_base="6000"):
+                      mode, vlan=0, slaac_fix_prefix_base="3000",
+                      pd_fix_prefix_base="4000", hgw_fix_prefix_base="6000"):
     br_hex = ipv6_to_hex(br_ipv6)
     flags = "00"
     ea_len_hex = "00"
@@ -191,14 +191,14 @@ def calc_fix_option94(br_ipv6, base_subnet, mac_ip, mac_mask,
 
     if mode == "slaac_fix":
         # Perl: my $hextet = hex($slaac_fix_pfx) + $vlan;  <- hex() interprets as hex string
-        hextet = int(slaac_fix_br_prefix, 16) + vlan
+        hextet = int(slaac_fix_prefix_base, 16) + vlan
         prefix = f"{base_subnet}:{hextet:x}::"
     elif mode == "hgw_fix":
         # Perl: my $hextet = hex($hgw_fix_pfx) + $vlan;   <- hex() interprets as hex string
-        hextet = int(hgw_fix_br_base, 16) + vlan
+        hextet = int(hgw_fix_prefix_base, 16) + vlan
         prefix = f"{base_subnet}:{hextet:x}::"
     else:  # pd_fix
-        prefix = f"{base_subnet}:{pd_fix_pool}::"
+        prefix = f"{base_subnet}:{pd_fix_prefix_base}::"
 
     v6_prefix_hex = ipv6_to_hex(prefix)[:14]  # 56bit = 7 bytes = 14 hex chars (0x38)
     rule_payload = f"{flags}{ea_len_hex}{v4_len_hex}{v4_hex}38{v6_prefix_hex}"
@@ -328,7 +328,7 @@ def generate_test_conf(base_conf, output_path):
     env["PD_DYN_VLANS"] = " ".join(str(v) for v in range(vlan_start + VLAN_COUNT, vlan_start + 2 * VLAN_COUNT))
     env["SLAAC_FIX_VLANS"] = " ".join(str(v) for v in range(vlan_start + 2 * VLAN_COUNT, vlan_start + 3 * VLAN_COUNT))
     env["PD_FIX_VLANS"] = " ".join(str(v) for v in range(vlan_start + 3 * VLAN_COUNT, vlan_start + 4 * VLAN_COUNT))
-    env["HGW_VLANS"] = " ".join(str(v) for v in range(vlan_start + 4 * VLAN_COUNT, vlan_start + 5 * VLAN_COUNT))
+    env["HGW_DYN_VLANS"] = " ".join(str(v) for v in range(vlan_start + 4 * VLAN_COUNT, vlan_start + 5 * VLAN_COUNT))
     env["HGW_FIX_VLANS"] = " ".join(str(v) for v in range(vlan_start + 5 * VLAN_COUNT, vlan_start + 6 * VLAN_COUNT))
     env["PPPOE_VLANS"] = ""
 
@@ -350,17 +350,17 @@ def _extract_reservation_for_vlan(content, env, mode, vlan, mac):
 
     固定方式の subnet アドレスは calc_vlan_prefix と同じ算術
     (BASE は 10 進整数として加算) で決定される:
-      SLAAC固定: base_subnet:{int(SLAAC_FIX_BR_PREFIX) + vlan}::/64
-      HGW固定  : base_subnet:{int(HGW_FIX_BR_BASE)     + vlan}::/64
-      PD固定   : base_subnet:{int(PD_FIX_POOL)          + vlan}::/64
+      SLAAC固定: base_subnet:{int(SLAAC_FIX_PREFIX_BASE) + vlan}::/64
+      HGW固定  : base_subnet:{int(HGW_FIX_PREFIX_BASE)     + vlan}::/64
+      PD固定   : base_subnet:{int(PD_FIX_PREFIX_BASE)          + vlan}::/64
     """
     base_subnet = env.get("BASE_SUBNET", "")
     if mode == "slaac_fix":
-        base = int(env.get("SLAAC_FIX_BR_PREFIX", "3000"))
+        base = int(env.get("SLAAC_FIX_PREFIX_BASE", "3000"))
     elif mode == "hgw_fix":
-        base = int(env.get("HGW_FIX_BR_BASE", "6000"))
+        base = int(env.get("HGW_FIX_PREFIX_BASE", "6000"))
     elif mode == "pd_fix":
-        base = int(env.get("PD_FIX_POOL", "4000"))
+        base = int(env.get("PD_FIX_PREFIX_BASE", "4000"))
     else:
         return None
 
@@ -390,9 +390,9 @@ def _extract_reservation_for_vlan(content, env, mode, vlan, mac):
 # ---------------------------------------------------------------------------
 
 _DYN_SECTIONS = (
-    ("slaac_dyn", "1", "SLAAC動的 ①", "SLAAC_BR_BASE", 0),
-    ("pd_dyn",    "2", "PD動的 ②",    "PD_POOL",       1),
-    ("hgw_dyn",   "5", "HGW動的 ⑤",  "HGW_BR_BASE",   4),
+    ("slaac_dyn", "1", "SLAAC動的 ①", "SLAAC_DYN_PREFIX_BASE", 0),
+    ("pd_dyn",    "2", "PD動的 ②",    "PD_DYN_PREFIX_BASE",       1),
+    ("hgw_dyn",   "5", "HGW動的 ⑤",  "HGW_DYN_PREFIX_BASE",   4),
 )
 _FIX_SECTIONS = (
     ("slaac_fix", "3", "SLAAC固定 ③", 2),
@@ -431,7 +431,7 @@ class Validator:
     def validate_dynamic(self, mode, base_key, vlans, kea_opt94):
         base = self.env.get(base_key, "")
         br_ipv6 = self.env["BR_IPV6"]
-        pool_ip = self.env["BR_IPV4_POOL"]
+        pool_ip = self.env["MAPE_DYN_IPV4_POOL"]
         base_subnet = self.env["BASE_SUBNET"]
         class_prefix = {
             "slaac_dyn": "class-slaac-dyn",
@@ -507,9 +507,9 @@ class Validator:
         """
         br_ipv6 = self.env["BR_IPV6"]
         base_subnet = self.env["BASE_SUBNET"]
-        slaac_fix_br_prefix = self.env.get("SLAAC_FIX_BR_PREFIX", "3000")
-        pd_fix_pool = self.env.get("PD_FIX_POOL", "4000")
-        hgw_fix_br_base = self.env.get("HGW_FIX_BR_BASE", "6000")
+        slaac_fix_prefix_base = self.env.get("SLAAC_FIX_PREFIX_BASE", "3000")
+        pd_fix_prefix_base = self.env.get("PD_FIX_PREFIX_BASE", "4000")
+        hgw_fix_prefix_base = self.env.get("HGW_FIX_PREFIX_BASE", "6000")
 
         print(f"\n  [{mode}] VLANs={vlans[0]}..{vlans[-1]}")
 
@@ -520,9 +520,9 @@ class Validator:
             for vlan in check_vlans:
                 expected = calc_fix_option94(
                     br_ipv6, base_subnet, ip, mask, mode, vlan,
-                    slaac_fix_br_prefix=slaac_fix_br_prefix,
-                    pd_fix_pool=pd_fix_pool,
-                    hgw_fix_br_base=hgw_fix_br_base,
+                    slaac_fix_prefix_base=slaac_fix_prefix_base,
+                    pd_fix_prefix_base=pd_fix_prefix_base,
+                    hgw_fix_prefix_base=hgw_fix_prefix_base,
                 )
 
                 # VLAN に対応する subnet ブロック内の reservation を取得

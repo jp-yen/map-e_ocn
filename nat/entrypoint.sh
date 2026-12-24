@@ -2,12 +2,12 @@
 set -e
 
 MGT_IF="${MGT_IF:-ens3}"
-NAT_ENABLED="${NAT_ENABLED:-0}"
+NAT4_ENABLED="${NAT4_ENABLED:-0}"
 NAT6_ENABLED="${NAT6_ENABLED:-0}"
 
 echo "=== Starting Central NAT Container ==="
 echo "Management Interface: $MGT_IF"
-echo "IPv4 NAT Enabled: $NAT_ENABLED"
+echo "IPv4 NAT Enabled: $NAT4_ENABLED"
 echo "IPv6 NAT (NAT66) Enabled: $NAT6_ENABLED"
 
 cleanup() {
@@ -35,7 +35,7 @@ trap 'cleanup; exit 0' TERM INT
 # 初期化時に既存の残余ルールをクリーンアップ
 cleanup
 
-if [ "$NAT_ENABLED" = "1" ]; then
+if [ "$NAT4_ENABLED" = "1" ]; then
     echo "Enabling IPv4 Outbound Central NAT (MASQUERADE) on $MGT_IF..."
     echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || sysctl -w net.ipv4.ip_forward=1 2>/dev/null || true
 

@@ -15,8 +15,9 @@ my $mode           = shift @ARGV || '';
 my $target_vlan    = shift @ARGV || '';
 my $target_service = shift @ARGV || '';
 
-my $mape_if            = $ENV{MAPE_IF};
+my $access_if          = $ENV{ACCESS_IF};
 my $pppoe_vlans_str    = $ENV{PPPOE_VLANS} || '';
+my $pppoe_untag        = (defined $ENV{PPPOE_UNTAG} && $ENV{PPPOE_UNTAG} eq '1') ? 1 : 0;
 
 # MAP-E (IPoE) 用の VLAN を自動マージ
 my @raw_mape_vlans = (
@@ -24,7 +25,7 @@ my @raw_mape_vlans = (
     parse_vlan_list($ENV{PD_DYN_VLANS} || ''),
     parse_vlan_list($ENV{SLAAC_FIX_VLANS} || ''),
     parse_vlan_list($ENV{PD_FIX_VLANS} || ''),
-    parse_vlan_list($ENV{HGW_VLANS} || ''),
+    parse_vlan_list($ENV{HGW_DYN_VLANS} || ''),
     parse_vlan_list($ENV{HGW_FIX_VLANS} || ''),
 );
 
@@ -40,7 +41,7 @@ my $base_server_ip     = $ENV{PPPOE_SERVER_BASE_IP};
 my $pppoe_ip_pool      = $ENV{PPPOE_IP_POOL} || '';
 my $web_dashboard_port = $ENV{WEB_DASHBOARD_PORT};
 my $mgt_if             = $ENV{MGT_IF} || 'ens3';
-my $nat_enabled        = defined $ENV{NAT_ENABLED} ? $ENV{NAT_ENABLED} : '0';
+my $nat4_enabled        = defined $ENV{NAT4_ENABLED} ? $ENV{NAT4_ENABLED} : '0';
 my $nat6_enabled       = defined $ENV{NAT6_ENABLED} ? $ENV{NAT6_ENABLED} : '0';
 my $br_ipv4_addr       = $ENV{BR_IPV4_ADDR} || '';
 
@@ -541,7 +542,10 @@ EOF
 
     # 7. PPPoE services - 統合型単一サーバー (ユーザー名で動的 VRF 振分け)
     my @all_services       = get_all_services();
-    my $vlan_ifs_str       = join(" ", map { "$mape_if.$_" } @pppoe_vlans);
+    my @pppoe_ifs;
+    push @pppoe_ifs, $access_if if $pppoe_untag;
+    push @pppoe_ifs, map { "$access_if.$_" } @pppoe_vlans;
+    my $vlan_ifs_str       = join(" ", @pppoe_ifs);
     my $service_names_str  = join(" ", @all_services);
     my $server_start_ip    = $base_server_ip ? calc_server_ip($base_server_ip, 1) : '100.126.241.1';
 
@@ -607,7 +611,7 @@ EOF
     environment:
       - TZ=JST-9
       - MGT_IF=$mgt_if
-      - NAT_ENABLED=$nat_enabled
+      - NAT4_ENABLED=$nat4_enabled
       - NAT6_ENABLED=$nat6_enabled
     volumes:
       - /etc/localtime:/etc/localtime:ro

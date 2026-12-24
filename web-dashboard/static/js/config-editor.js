@@ -120,7 +120,7 @@ function getAllConfiguredVlans() {
   parseAndAdd('PD_DYN_VLANS', 'DHCP-PD動的');
   parseAndAdd('SLAAC_FIX_VLANS', 'SLAAC固定');
   parseAndAdd('PD_FIX_VLANS', 'DHCP-PD固定');
-  parseAndAdd('HGW_VLANS', 'HGW動的');
+  parseAndAdd('HGW_DYN_VLANS', 'HGW動的');
   parseAndAdd('HGW_FIX_VLANS', 'HGW固定');
   parseAndAdd('PPPOE_VLANS', 'PPPoE');
 
@@ -152,7 +152,7 @@ function getConfiguredStaticIPVlans() {
   parseAndAdd('PD_DYN_VLANS', 'DHCP-PD動的', true);
   parseAndAdd('SLAAC_FIX_VLANS', 'SLAAC固定', false);
   parseAndAdd('PD_FIX_VLANS', 'DHCP-PD固定', false);
-  parseAndAdd('HGW_VLANS', 'HGW動的', true);
+  parseAndAdd('HGW_DYN_VLANS', 'HGW動的', true);
   parseAndAdd('HGW_FIX_VLANS', 'HGW固定', false);
 
   return Array.from(vlanMap.entries())
@@ -167,8 +167,8 @@ function bindConfigToForm(cfg) {
   const ll = cfg.low_layer || {};
   [
     'PPPOE_VLANS', 'SLAAC_DYN_VLANS', 'PD_DYN_VLANS', 'SLAAC_FIX_VLANS', 'PD_FIX_VLANS',
-    'HGW_VLANS', 'HGW_FIX_VLANS',
-    'MAPE_IF', 'PPPOE_SERVER_BASE_IP', 'PPPOE_IP_POOL', 'MGT_IF', 'MGT_IP', 'MGT_GW',
+    'HGW_DYN_VLANS', 'HGW_FIX_VLANS',
+    'ACCESS_IF', 'PPPOE_SERVER_BASE_IP', 'PPPOE_IP_POOL', 'MGT_IF', 'MGT_IP', 'MGT_GW',
     'WEB_DASHBOARD_PORT', 'SYSTEM_DNS', 'SYSTEM_NTP', 'DOMAIN'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
@@ -177,13 +177,17 @@ function bindConfigToForm(cfg) {
   // IPプール入力欄の初期バリデーション
   const poolEl = document.getElementById('cfg_PPPOE_IP_POOL');
   if (poolEl) validatePPPoEIPPool(poolEl);
-  const elNat = document.getElementById('cfg_NAT_ENABLED');
+  const elNat = document.getElementById('cfg_NAT4_ENABLED');
   if (elNat) {
-    elNat.checked = (ll.NAT_ENABLED === '1' || ll.NAT_ENABLED === true || ll.NAT_ENABLED === 1);
+    elNat.checked = (ll.NAT4_ENABLED === '1' || ll.NAT4_ENABLED === true || ll.NAT4_ENABLED === 1);
   }
   const elNat6 = document.getElementById('cfg_NAT6_ENABLED');
   if (elNat6) {
     elNat6.checked = (ll.NAT6_ENABLED === '1' || ll.NAT6_ENABLED === true || ll.NAT6_ENABLED === 1);
+  }
+  const elPppoeUntag = document.getElementById('cfg_PPPOE_UNTAG');
+  if (elPppoeUntag) {
+    elPppoeUntag.checked = (ll.PPPOE_UNTAG === '1' || ll.PPPOE_UNTAG === true || ll.PPPOE_UNTAG === 1);
   }
 
   // 2. PPPoE
@@ -196,12 +200,12 @@ function bindConfigToForm(cfg) {
   // 3. IPoE Common
   const ipoe = cfg.ipoe_common || {};
   [
-    'BR_IPV4_POOL', 'BASE_SUBNET', 'BR_PREFIX', 'BR_IPV4_ADDR', 'BR_GATEWAY',
+    'MAPE_DYN_IPV4_POOL', 'BASE_SUBNET', 'BR_PREFIX', 'BR_IPV4_ADDR', 'BR_GW_SUFFIX',
     'BR_IF', 'PROV_IF', 'MAPE_DOMAIN_SEARCH', 'MAPE_PROV_PREFIX'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
     if (el) {
-      if (k === 'BR_GATEWAY') {
+      if (k === 'BR_GW_SUFFIX') {
         el.value = ipoe[k] ?? '::ff0a';
       } else {
         el.value = ipoe[k] ?? '';
@@ -218,7 +222,7 @@ function bindConfigToForm(cfg) {
   // 4. SLAAC
   const slaac = cfg.slaac || {};
   [
-    'SLAAC_BR_BASE', 'SLAAC_FIX_BR_PREFIX'
+    'SLAAC_DYN_PREFIX_BASE', 'SLAAC_FIX_PREFIX_BASE'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
     if (el) el.value = slaac[k] ?? '';
@@ -227,7 +231,7 @@ function bindConfigToForm(cfg) {
   // 5. DHCP-PD
   const pd = cfg.dhcp_pd || {};
   [
-    'PD_POOL', 'PD_FIX_POOL'
+    'PD_DYN_PREFIX_BASE', 'PD_FIX_PREFIX_BASE'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
     if (el) el.value = pd[k] ?? '';
@@ -236,7 +240,7 @@ function bindConfigToForm(cfg) {
   // 6. HGW
   const hgw = cfg.hgw || {};
   [
-    'HGW_BR_BASE', 'HGW_FIX_BR_BASE'
+    'HGW_DYN_PREFIX_BASE', 'HGW_FIX_PREFIX_BASE'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
     if (el) el.value = hgw[k] ?? '';
@@ -255,7 +259,7 @@ function renderIPoEVlanBanner(cfg) {
     { label: 'DHCP-PD 動的', l1: 'DHCP-PD', l2: '動的', key: 'PD_DYN_VLANS' },
     { label: 'SLAAC 固定', l1: 'SLAAC', l2: '固定', key: 'SLAAC_FIX_VLANS' },
     { label: 'DHCP-PD 固定', l1: 'DHCP-PD', l2: '固定', key: 'PD_FIX_VLANS' },
-    { label: 'HGW 動的', l1: 'HGW', l2: '動的', key: 'HGW_VLANS' },
+    { label: 'HGW 動的', l1: 'HGW', l2: '動的', key: 'HGW_DYN_VLANS' },
     { label: 'HGW 固定', l1: 'HGW', l2: '固定', key: 'HGW_FIX_VLANS' }
   ];
   container.innerHTML = modeConfigs.map(m => {
@@ -382,25 +386,29 @@ function readFormValuesToStaging() {
   // 1. Low Layer
   [
     'PPPOE_VLANS', 'SLAAC_DYN_VLANS', 'PD_DYN_VLANS', 'SLAAC_FIX_VLANS', 'PD_FIX_VLANS',
-    'HGW_VLANS', 'HGW_FIX_VLANS',
-    'MAPE_IF', 'PPPOE_SERVER_BASE_IP', 'PPPOE_IP_POOL', 'MGT_IF', 'MGT_IP', 'MGT_GW',
+    'HGW_DYN_VLANS', 'HGW_FIX_VLANS',
+    'ACCESS_IF', 'PPPOE_SERVER_BASE_IP', 'PPPOE_IP_POOL', 'MGT_IF', 'MGT_IP', 'MGT_GW',
     'WEB_DASHBOARD_PORT', 'SYSTEM_DNS', 'SYSTEM_NTP', 'DOMAIN'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
     if (el) currentConfigStaging.low_layer[k] = el.value.trim();
   });
-  const elNatForm = document.getElementById('cfg_NAT_ENABLED');
+  const elNatForm = document.getElementById('cfg_NAT4_ENABLED');
   if (elNatForm) {
-    currentConfigStaging.low_layer.NAT_ENABLED = elNatForm.checked ? '1' : '0';
+    currentConfigStaging.low_layer.NAT4_ENABLED = elNatForm.checked ? '1' : '0';
   }
   const elNat6Form = document.getElementById('cfg_NAT6_ENABLED');
   if (elNat6Form) {
     currentConfigStaging.low_layer.NAT6_ENABLED = elNat6Form.checked ? '1' : '0';
   }
+  const elPppoeUntagForm = document.getElementById('cfg_PPPOE_UNTAG');
+  if (elPppoeUntagForm) {
+    currentConfigStaging.low_layer.PPPOE_UNTAG = elPppoeUntagForm.checked ? '1' : '0';
+  }
 
   // 3. IPoE Common
   [
-    'BR_IPV4_POOL', 'BASE_SUBNET', 'BR_PREFIX', 'BR_IPV4_ADDR', 'BR_GATEWAY',
+    'MAPE_DYN_IPV4_POOL', 'BASE_SUBNET', 'BR_PREFIX', 'BR_IPV4_ADDR', 'BR_GW_SUFFIX',
     'BR_IF', 'PROV_IF', 'MAPE_DOMAIN_SEARCH', 'MAPE_PROV_PREFIX'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
@@ -409,7 +417,7 @@ function readFormValuesToStaging() {
 
   // 4. SLAAC
   [
-    'SLAAC_BR_BASE', 'SLAAC_FIX_BR_PREFIX'
+    'SLAAC_DYN_PREFIX_BASE', 'SLAAC_FIX_PREFIX_BASE'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
     if (el) currentConfigStaging.slaac[k] = el.value.trim();
@@ -417,7 +425,7 @@ function readFormValuesToStaging() {
 
   // 5. DHCP-PD
   [
-    'PD_POOL', 'PD_FIX_POOL'
+    'PD_DYN_PREFIX_BASE', 'PD_FIX_PREFIX_BASE'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
     if (el) currentConfigStaging.dhcp_pd[k] = el.value.trim();
@@ -426,7 +434,7 @@ function readFormValuesToStaging() {
   // 6. HGW
   if (!currentConfigStaging.hgw) currentConfigStaging.hgw = {};
   [
-    'HGW_BR_BASE', 'HGW_FIX_BR_BASE'
+    'HGW_DYN_PREFIX_BASE', 'HGW_FIX_PREFIX_BASE'
   ].forEach(k => {
     const el = document.getElementById(`cfg_${k}`);
     if (el) currentConfigStaging.hgw[k] = el.value.trim();

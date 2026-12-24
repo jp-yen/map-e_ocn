@@ -89,13 +89,14 @@ class ConfigManager:
         """パース済みの辞書・リストから Web UI 用の設定データ構造を組み立てる共通ヘルパー"""
         low_layer = {
             "PPPOE_VLANS": raw.get("PPPOE_VLANS", ""),
+            "PPPOE_UNTAG": raw.get("PPPOE_UNTAG", "0"),
             "SLAAC_DYN_VLANS": raw.get("SLAAC_DYN_VLANS", ""),
             "PD_DYN_VLANS": raw.get("PD_DYN_VLANS", ""),
             "SLAAC_FIX_VLANS": raw.get("SLAAC_FIX_VLANS", ""),
             "PD_FIX_VLANS": raw.get("PD_FIX_VLANS", ""),
-            "HGW_VLANS": raw.get("HGW_VLANS", ""),
+            "HGW_DYN_VLANS": raw.get("HGW_DYN_VLANS", ""),
             "HGW_FIX_VLANS": raw.get("HGW_FIX_VLANS", ""),
-            "MAPE_IF": raw.get("MAPE_IF", "eth1"),
+            "ACCESS_IF": raw.get("ACCESS_IF", "eth1"),
             "MGT_IF": raw.get("MGT_IF", "eth0"),
             "MGT_IP": raw.get("MGT_IP", ""),
             "MGT_GW": raw.get("MGT_GW", ""),
@@ -105,7 +106,7 @@ class ConfigManager:
             "PPPOE_SERVER_BASE_IP": raw.get("PPPOE_SERVER_BASE_IP", "203.0.113.0"),
             "PPPOE_IP_POOL": raw.get("PPPOE_IP_POOL", ""),
             "WEB_DASHBOARD_PORT": raw.get("WEB_DASHBOARD_PORT", "1600"),
-            "NAT_ENABLED": raw.get("NAT_ENABLED", "0"),
+            "NAT4_ENABLED": raw.get("NAT4_ENABLED", "0"),
             "NAT6_ENABLED": raw.get("NAT6_ENABLED", "0"),
         }
 
@@ -166,11 +167,11 @@ class ConfigManager:
                 "users": common_users,
             },
             "ipoe_common": {
-                "BR_IPV4_POOL": raw.get("BR_IPV4_POOL", "10.218.0.0/16"),
+                "MAPE_DYN_IPV4_POOL": raw.get("MAPE_DYN_IPV4_POOL", "10.218.0.0/16"),
                 "BASE_SUBNET": raw.get("BASE_SUBNET", "2400:4150"),
                 "BR_PREFIX": raw.get("BR_PREFIX", "${BASE_SUBNET}:3620"),
                 "BR_IPV4_ADDR": raw.get("BR_IPV4_ADDR", "100.127.255.255"),
-                "BR_GATEWAY": raw.get("BR_GATEWAY", "::ff0a"),
+                "BR_GW_SUFFIX": raw.get("BR_GW_SUFFIX", "::ff0a"),
                 "BR_IF": raw.get("BR_IF", "dummy0"),
                 "PROV_IF": raw.get("PROV_IF", "dummy1"),
                 "MAPE_PROV_PREFIX": raw.get("MAPE_PROV_PREFIX", "${BASE_SUBNET}:99"),
@@ -182,16 +183,16 @@ class ConfigManager:
                 "static_ips": all_static,
             },
             "slaac": {
-                "SLAAC_BR_BASE": raw.get("SLAAC_BR_BASE", "1000"),
-                "SLAAC_FIX_BR_PREFIX": raw.get("SLAAC_FIX_BR_PREFIX", "3000"),
+                "SLAAC_DYN_PREFIX_BASE": raw.get("SLAAC_DYN_PREFIX_BASE", "1000"),
+                "SLAAC_FIX_PREFIX_BASE": raw.get("SLAAC_FIX_PREFIX_BASE", "3000"),
             },
             "dhcp_pd": {
-                "PD_POOL": raw.get("PD_POOL", "2000"),
-                "PD_FIX_POOL": raw.get("PD_FIX_POOL", "4000"),
+                "PD_DYN_PREFIX_BASE": raw.get("PD_DYN_PREFIX_BASE", "2000"),
+                "PD_FIX_PREFIX_BASE": raw.get("PD_FIX_PREFIX_BASE", "4000"),
             },
             "hgw": {
-                "HGW_BR_BASE": raw.get("HGW_BR_BASE", "5000"),
-                "HGW_FIX_BR_BASE": raw.get("HGW_FIX_BR_BASE", "6000"),
+                "HGW_DYN_PREFIX_BASE": raw.get("HGW_DYN_PREFIX_BASE", "5000"),
+                "HGW_FIX_PREFIX_BASE": raw.get("HGW_FIX_PREFIX_BASE", "6000"),
                 "HGW_PD_DELEGATED_LEN": raw.get("HGW_PD_DELEGATED_LEN", "60"),
             },
         }
@@ -235,12 +236,18 @@ class ConfigManager:
             try:
                 with open(cls.STAGING_CONF_PATH, "r", encoding="utf-8") as f:
                     stg = json.load(f)
-                    if "NAT_ENABLED" not in stg.get("low_layer", {}):
+                    if "NAT4_ENABLED" not in stg.get("low_layer", {}):
                         live = live_config if live_config is not None else cls.get_live_config()
-                        stg.setdefault("low_layer", {})["NAT_ENABLED"] = live.get("low_layer", {}).get("NAT_ENABLED", "0")
+                        stg.setdefault("low_layer", {})["NAT4_ENABLED"] = live.get("low_layer", {}).get("NAT4_ENABLED", "0")
                     if "NAT6_ENABLED" not in stg.get("low_layer", {}):
                         live = live_config if live_config is not None else cls.get_live_config()
                         stg.setdefault("low_layer", {})["NAT6_ENABLED"] = live.get("low_layer", {}).get("NAT6_ENABLED", "0")
+                    if "PPPOE_UNTAG" not in stg.get("low_layer", {}):
+                        live = live_config if live_config is not None else cls.get_live_config()
+                        stg.setdefault("low_layer", {})["PPPOE_UNTAG"] = live.get("low_layer", {}).get("PPPOE_UNTAG", "0")
+                    if "ACCESS_IF" not in stg.get("low_layer", {}):
+                        live = live_config if live_config is not None else cls.get_live_config()
+                        stg.setdefault("low_layer", {})["ACCESS_IF"] = live.get("low_layer", {}).get("ACCESS_IF", "eth1")
                     return stg
             except Exception:
                 pass

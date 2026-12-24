@@ -117,21 +117,22 @@ def _sync_interface_addrs(dev: str, expected_addrs: List[str], family: int) -> N
 def sync_host_vlan_interfaces(staging: Dict[str, Any], logs: List[str]) -> None:
     """生成済みの system/interfaces を正としてホスト上の VLAN サブIF・dummy デバイスを同期する"""
     lowlayer = staging.get("low_layer", {})
-    mape_if = lowlayer.get("MAPE_IF", "eth1").strip() or "eth1"
+    access_if = lowlayer.get("ACCESS_IF", "eth1").strip() or "eth1"
     interfaces_path = os.path.join(WORKSPACE_DIR, "system", "interfaces")
     parsed = parse_system_interfaces(interfaces_path)
     vlans = parsed["vlans"]
     dummies = parsed["dummies"]
 
-    ret, _, _ = run_cmd(["ip", "link", "show", mape_if], privileged=True)
+    ret, _, _ = run_cmd(["ip", "link", "show", access_if], privileged=True)
     if ret == 0:
-        run_cmd(["ip", "link", "set", "dev", mape_if, "up"], privileged=True)
-        active_vlan_set = {info["vid"] for info in vlans.values() if info["parent"] == mape_if}
+        run_cmd(["ip", "link", "set", "dev", access_if, "up"], privileged=True)
+        run_cmd(["ethtool", "-K", access_if, "rxvlan", "off"], privileged=True)
+        active_vlan_set = {info["vid"] for info in vlans.values() if info["parent"] == access_if}
 
         # 1. 不要な既存 VLAN インターフェースの自動削除
         ret_links, out_links, _ = run_cmd(["ip", "-o", "link", "show"], privileged=True)
         if ret_links == 0:
-            pattern = re.compile(r"^[0-9]+:\s+(" + re.escape(mape_if) + r"\.(\d+))(@\S+)?:")
+            pattern = re.compile(r"^[0-9]+:\s+(" + re.escape(access_if) + r"\.(\d+))(@\S+)?:")
             for line in out_links.splitlines():
                 m = pattern.match(line.strip())
                 if m and int(m.group(2)) not in active_vlan_set:
@@ -168,7 +169,7 @@ def sync_host_vlan_interfaces(staging: Dict[str, Any], logs: List[str]) -> None:
             else:
                 run_cmd(["ip", "-6", "addr", "flush", "dev", vif, "scope", "global"], privileged=True)
     else:
-        logs.append(f"[WARN] 親インターフェース '{mape_if}' が見つかりません。ホストVLAN同期をスキップします。")
+        logs.append(f"[WARN] 親インターフェース '{access_if}' が見つかりません。ホストVLAN同期をスキップします。")
 
     # 3. dummy デバイス (dummy0 / dummy1 等) の同期 (addr flush による src 付きトンネル経路の巻き添え削除を防止)
     for dname, dinfo in dummies.items():

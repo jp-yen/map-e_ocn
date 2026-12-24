@@ -34,20 +34,20 @@ if ($mode eq 'hook') {
     exit;
 
 } elsif ($mode eq 'dhcp6') {
-    my $mape_if     = $ENV{MAPE_IF};
+    my $access_if   = $ENV{ACCESS_IF};
     my $base_subnet = $ENV{BASE_SUBNET};
     my $dns_ip      = $ENV{MAPE_DNS_IP};
     my $ntp_ip      = $ENV{MAPE_NTP_IP};
     my $domain      = $ENV{MAPE_DOMAIN_SEARCH};
-    my $slaac_br_base       = $ENV{SLAAC_BR_BASE};
-    my $slaac_fix_br_prefix = $ENV{SLAAC_FIX_BR_PREFIX};
-    my $pd_pool             = $ENV{PD_POOL};
-    my $pd_fix_pool         = $ENV{PD_FIX_POOL};
-    my $hgw_vlans           = $ENV{HGW_VLANS};
-    my $hgw_br_base         = $ENV{HGW_BR_BASE};
+    my $slaac_dyn_prefix_base       = $ENV{SLAAC_DYN_PREFIX_BASE};
+    my $slaac_fix_prefix_base = $ENV{SLAAC_FIX_PREFIX_BASE};
+    my $pd_dyn_prefix_base             = $ENV{PD_DYN_PREFIX_BASE};
+    my $pd_fix_prefix_base         = $ENV{PD_FIX_PREFIX_BASE};
+    my $hgw_dyn_vlans           = $ENV{HGW_DYN_VLANS};
+    my $hgw_dyn_prefix_base         = $ENV{HGW_DYN_PREFIX_BASE};
     my $hgw_delegated_len   = $ENV{HGW_PD_DELEGATED_LEN} || 60;
     my $hgw_fix_vlans       = $ENV{HGW_FIX_VLANS};
-    my $hgw_fix_br_base     = $ENV{HGW_FIX_BR_BASE};
+    my $hgw_fix_prefix_base     = $ENV{HGW_FIX_PREFIX_BASE};
 
     # ---------------------------------------------------------------
     # BR (Border Relay) IPv6アドレスの算出 (共通ロジックは MapeCommon::calc_br_ipv6)
@@ -60,21 +60,21 @@ if ($mode eq 'hook') {
         br_ipv4_addr => $br_ipv4,
     );
 
-    my $delegated_len = $ENV{MAPE_PD_DELEGATED_LEN} || 56;
+    my $delegated_len = $ENV{PD_DELEGATED_LEN} || 56;
 
     # ---------------------------------------------------------------
     # VLANセグメント一覧の組み立て (①②③④⑤⑥)
     # ---------------------------------------------------------------
     my @segs = build_vlan_segments([
-        { vlans => $ENV{SLAAC_DYN_VLANS}, type => 'slaac',   base => $slaac_br_base },
-        { vlans => $ENV{PD_DYN_VLANS},    type => 'pd',      base => $pd_pool },
-        { vlans => $ENV{SLAAC_FIX_VLANS}, type => 'slaac',   base => $slaac_fix_br_prefix },
-        { vlans => $ENV{PD_FIX_VLANS},    type => 'pd',      base => $pd_fix_pool },
-        { vlans => $hgw_vlans,           type => 'hgw',     base => $hgw_br_base },
-        { vlans => $hgw_fix_vlans,       type => 'hgw_fix', base => $hgw_fix_br_base },
+        { vlans => $ENV{SLAAC_DYN_VLANS}, type => 'slaac',   base => $slaac_dyn_prefix_base },
+        { vlans => $ENV{PD_DYN_VLANS},    type => 'pd',      base => $pd_dyn_prefix_base },
+        { vlans => $ENV{SLAAC_FIX_VLANS}, type => 'slaac',   base => $slaac_fix_prefix_base },
+        { vlans => $ENV{PD_FIX_VLANS},    type => 'pd',      base => $pd_fix_prefix_base },
+        { vlans => $hgw_dyn_vlans,           type => 'hgw',     base => $hgw_dyn_prefix_base },
+        { vlans => $hgw_fix_vlans,       type => 'hgw_fix', base => $hgw_fix_prefix_base },
     ]);
 
-    my $ifaces = join(", ", map { "\"$mape_if.$_->{v}\"" } sort { $a->{v} <=> $b->{v} } @segs);
+    my $ifaces = join(", ", map { "\"$access_if.$_->{v}\"" } sort { $a->{v} <=> $b->{v} } @segs);
 
     my $static_conf_file = resolve_static_ip_conf($script_dir);
     my %static_ips = defined $static_conf_file ? load_static_ips($static_conf_file) : ();
@@ -84,14 +84,14 @@ if ($mode eq 'hook') {
     foreach my $s (sort { $a->{v} <=> $b->{v} } @segs) {
         my $prefix = calc_vlan_prefix($base_subnet, $s->{b}, $s->{v});   # 例: "5f00:3aa:1901"
         my $pd_part = "[ ]";
-        if ($s->{t} eq "pd" && $s->{b} eq $pd_pool) {
+        if ($s->{t} eq "pd" && $s->{b} eq $pd_dyn_prefix_base) {
             # DHCPv6-PD動的 (②): 商用 OCN 1回線=1VLAN 仕様。第4ヘクステット上位バイトに PSID を埋め込んだ /56 を委譲
             # これにより EA-bits (18bit: 第3ヘクステット下位10bit + 第4ヘクステット上位8bit) と通知 PSID が100%一致する
             my $psid = (($s->{v} - 1) % 63) + 1;
             my $hextet4_base = sprintf("%02x00", $psid);
             my $pd_pool_prefix = "${prefix}:${hextet4_base}::";
             $pd_part = "[\n                { \"prefix\": \"$pd_pool_prefix\", \"prefix-len\": 56, \"delegated-len\": $delegated_len }\n            ]";
-        } elsif ($s->{t} eq "pd" && $s->{b} eq $pd_fix_pool) {
+        } elsif ($s->{t} eq "pd" && $s->{b} eq $pd_fix_prefix_base) {
             # DHCPv6-PD固定 (④): 回線(VLAN)固有の /56 (${prefix}::/56) を委譲 (MAC予約不要)
             my $pd_pool_prefix = "${prefix}::";
             $pd_part = "[\n                { \"prefix\": \"$pd_pool_prefix\", \"prefix-len\": 56, \"delegated-len\": $delegated_len }\n            ]";
@@ -108,15 +108,15 @@ if ($mode eq 'hook') {
         }
 
         my $opt_data_json = get_fixed_subnet_option_data_json(
-            $s, $base_subnet, $br_ipv6, $slaac_fix_br_prefix, $pd_fix_pool,
-            \%static_ips, $hgw_fix_br_base
+            $s, $base_subnet, $br_ipv6, $slaac_fix_prefix_base, $pd_fix_prefix_base,
+            \%static_ips, $hgw_fix_prefix_base
         );
 
         my $block = <<~"SUBNET_BLOCK";
                 {
                     "id": $id,
                     "subnet": "${prefix}::/64",
-                    "interface": "$mape_if.$s->{v}",
+                    "interface": "$access_if.$s->{v}",
                     "pools": [ ],
                     "pd-pools": $pd_part$opt_data_json
                 }
@@ -139,8 +139,8 @@ if ($mode eq 'hook') {
         MAPE_DNS_IP        => $dns_ip,
         MAPE_NTP_IP        => $ntp_ip,
         MAPE_DOMAIN_SEARCH => $domain,
-        KEA_FLEX_OPTIONS   => get_flex_options_json($br_ipv6, $base_subnet, $slaac_br_base, $slaac_fix_br_prefix, $pd_pool, $hgw_br_base, @segs),
-        KEA_CLIENT_CLASSES => get_client_classes_json($slaac_br_base, $slaac_fix_br_prefix, $pd_pool, $pd_fix_pool, $hgw_br_base, $mape_if, @segs),
+        KEA_FLEX_OPTIONS   => get_flex_options_json($br_ipv6, $base_subnet, $slaac_dyn_prefix_base, $slaac_fix_prefix_base, $pd_dyn_prefix_base, $hgw_dyn_prefix_base, @segs),
+        KEA_CLIENT_CLASSES => get_client_classes_json($slaac_dyn_prefix_base, $slaac_fix_prefix_base, $pd_dyn_prefix_base, $pd_fix_prefix_base, $hgw_dyn_prefix_base, $access_if, @segs),
     );
 
     my $template = find_template('kea-dhcp6.conf.tmpl', $script_dir, 'kea-dhcp6');
@@ -180,11 +180,11 @@ sub calculate_option94_fixed_hex {
 }
 
 sub get_fixed_subnet_option_data_json {
-    my ($s, $base_subnet, $br_ipv6, $slaac_fix_br_prefix, $pd_fix_pool, $static_ips_ref, $hgw_fix_br_base) = @_;
+    my ($s, $base_subnet, $br_ipv6, $slaac_fix_prefix_base, $pd_fix_prefix_base, $static_ips_ref, $hgw_fix_prefix_base) = @_;
     my %static_ips = %{$static_ips_ref};
 
-    my $is_slaac_fix = ($s->{t} eq "slaac" && $s->{b} eq $slaac_fix_br_prefix);
-    my $is_pd_fix    = ($s->{t} eq "pd" && $s->{b} eq $pd_fix_pool);
+    my $is_slaac_fix = ($s->{t} eq "slaac" && $s->{b} eq $slaac_fix_prefix_base);
+    my $is_pd_fix    = ($s->{t} eq "pd" && $s->{b} eq $pd_fix_prefix_base);
     my $is_hgw_fix   = ($s->{t} eq "hgw_fix");
 
     return "" unless $is_slaac_fix || $is_pd_fix || $is_hgw_fix;
@@ -263,36 +263,36 @@ sub _build_dynamic_flex_option {
 }
 
 sub _get_dynamic_class_info {
-    my ($s, $slaac_br_base, $pd_pool, $hgw_br_base) = @_;
+    my ($s, $slaac_dyn_prefix_base, $pd_dyn_prefix_base, $hgw_dyn_prefix_base) = @_;
     my $v = $s->{v};
-    if ($s->{t} eq 'slaac' && $s->{b} eq $slaac_br_base) {
+    if ($s->{t} eq 'slaac' && $s->{b} eq $slaac_dyn_prefix_base) {
         return ("class-slaac-dyn-$v", $s->{b});
-    } elsif ($s->{t} eq 'pd' && $s->{b} eq $pd_pool) {
+    } elsif ($s->{t} eq 'pd' && $s->{b} eq $pd_dyn_prefix_base) {
         return ("class-pd-dyn-$v", $s->{b});
-    } elsif ($s->{t} eq 'hgw' && (!defined $hgw_br_base || $s->{b} eq $hgw_br_base)) {
-        return ("class-hgw-dyn-$v", $s->{pd_pool} // $s->{b});
+    } elsif ($s->{t} eq 'hgw' && (!defined $hgw_dyn_prefix_base || $s->{b} eq $hgw_dyn_prefix_base)) {
+        return ("class-hgw-dyn-$v", $s->{pd_dyn_prefix_base} // $s->{b});
     }
     return ();
 }
 
 sub get_flex_options_json {
-    my ($br_ipv6, $base_subnet, $slaac_br_base, $slaac_fix_br_prefix, $pd_pool, $hgw_br_base, @segs) = @_;
+    my ($br_ipv6, $base_subnet, $slaac_dyn_prefix_base, $slaac_fix_prefix_base, $pd_dyn_prefix_base, $hgw_dyn_prefix_base, @segs) = @_;
     my @opt_blocks;
 
     my $br_hex = ipv6_to_hex($br_ipv6);
 
-    # BR_IPV4_POOL のパース (/16 固定: アドレス衝突防止のため)
-    my $pool_raw = $ENV{BR_IPV4_POOL};
+    # MAPE_DYN_IPV4_POOL のパース (/16 固定: アドレス衝突防止のため)
+    my $pool_raw = $ENV{MAPE_DYN_IPV4_POOL};
     my ($pool_ip, $pool_mask) = split(/\//, $pool_raw);
     $pool_mask ||= $ENV{BR_IPV4_MASK} || 16;
     my @o = split(/\./, $pool_ip);
     if ($pool_mask != 16 || scalar(@o) != 4) {
-        die "[ERROR] BR_IPV4_POOL は /16 固定です (指定値: $pool_raw)\n";
+        die "[ERROR] MAPE_DYN_IPV4_POOL は /16 固定です (指定値: $pool_raw)\n";
     }
     my $pool_upper_hex = sprintf("%02x%02x", $o[0], $o[1]);
 
     foreach my $s (@segs) {
-        my ($class_name, $base_val) = _get_dynamic_class_info($s, $slaac_br_base, $pd_pool, $hgw_br_base);
+        my ($class_name, $base_val) = _get_dynamic_class_info($s, $slaac_dyn_prefix_base, $pd_dyn_prefix_base, $hgw_dyn_prefix_base);
         next unless $class_name;
 
         my $block = _build_dynamic_flex_option(
@@ -311,7 +311,7 @@ sub get_flex_options_json {
 }
 
 sub get_client_classes_json {
-    my ($slaac_br_base, $slaac_fix_br_prefix, $pd_pool, $pd_fix_pool, $hgw_br_base, $mape_if, @segs) = @_;
+    my ($slaac_dyn_prefix_base, $slaac_fix_prefix_base, $pd_dyn_prefix_base, $pd_fix_prefix_base, $hgw_dyn_prefix_base, $access_if, @segs) = @_;
     my @class_blocks;
 
     # DHCPv6 Option 6 (ORO: Option Request Option) に Option 94 (0x005e) が含まれている場合のみ一致するクラス
@@ -326,13 +326,13 @@ sub get_client_classes_json {
     push @class_blocks, $oro_block;
 
     foreach my $s (@segs) {
-        my ($name) = _get_dynamic_class_info($s, $slaac_br_base, $pd_pool, $hgw_br_base);
+        my ($name) = _get_dynamic_class_info($s, $slaac_dyn_prefix_base, $pd_dyn_prefix_base, $hgw_dyn_prefix_base);
         next unless $name;
         my $v = $s->{v};
         my $block = <<~"BLOCK";
                 {
                     "name": "$name",
-                    "test": "pkt.iface == '$mape_if.$v' and member('oro-opt94')"
+                    "test": "pkt.iface == '$access_if.$v' and member('oro-opt94')"
                 }
                 BLOCK
         $block =~ s/\n$//;

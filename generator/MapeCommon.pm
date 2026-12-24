@@ -45,7 +45,7 @@ our @REQUIRED_CONFIG_VARS = qw(
     SYSTEM_DNS
     SYSTEM_NTP
     DOMAIN
-    MAPE_IF
+    ACCESS_IF
     PPPOE_SERVER_BASE_IP
     WEB_DASHBOARD_PORT
     BR_IF
@@ -53,17 +53,17 @@ our @REQUIRED_CONFIG_VARS = qw(
     BASE_SUBNET
     BR_PREFIX
     BR_IPV4_ADDR
-    BR_GATEWAY
-    BR_IPV4_POOL
+    BR_GW_SUFFIX
+    MAPE_DYN_IPV4_POOL
     MAPE_PROV_PREFIX
     MAPE_DNS_IP
     MAPE_NTP_IP
     MAPE_PROV_IP
     MAPE_DOMAIN_SEARCH
-    SLAAC_BR_BASE
-    PD_POOL
-    SLAAC_FIX_BR_PREFIX
-    PD_FIX_POOL
+    SLAAC_DYN_PREFIX_BASE
+    PD_DYN_PREFIX_BASE
+    SLAAC_FIX_PREFIX_BASE
+    PD_FIX_PREFIX_BASE
 );
 
 sub check_config {
@@ -86,15 +86,16 @@ sub check_config {
         parse_vlan_list($ENV{SLAAC_FIX_VLANS} || ''),
         parse_vlan_list($ENV{PD_FIX_VLANS} || ''),
         parse_vlan_list($ENV{PPPOE_VLANS} || ''),
-        parse_vlan_list($ENV{HGW_VLANS} || ''),
+        parse_vlan_list($ENV{HGW_DYN_VLANS} || ''),
         parse_vlan_list($ENV{HGW_FIX_VLANS} || ''),
     );
-    if (!@all_configured_vlans) {
+    my $pppoe_untag = (defined $ENV{PPPOE_UNTAG} && $ENV{PPPOE_UNTAG} eq '1') ? 1 : 0;
+    if (!@all_configured_vlans && !$pppoe_untag) {
         my $msg = "\n" .
             "=" x 80 . "\n" .
             "[ERROR] map-e.conf VLAN未設定エラー\n" .
             "MAP-E または PPPoE の収容 VLAN が 1 つも設定されていません。\n" .
-            "SLAAC_DYN_VLANS, PD_DYN_VLANS, SLAAC_FIX_VLANS, PD_FIX_VLANS, PPPOE_VLANS のいずれかに VLAN 番号を設定してください。\n" .
+            "SLAAC_DYN_VLANS, PD_DYN_VLANS, SLAAC_FIX_VLANS, PD_FIX_VLANS, PPPOE_VLANS のいずれかに VLAN 番号を設定するか、PPPOE_UNTAG=\"1\" を設定してください。\n" .
             "=" x 80 . "\n";
         die $msg;
     }
@@ -107,7 +108,7 @@ sub check_config {
         ["PD_DYN_VLANS",     "DHCP-PD (動的)"],
         ["SLAAC_FIX_VLANS",  "SLAAC (固定)"],
         ["PD_FIX_VLANS",     "DHCP-PD (固定)"],
-        ["HGW_VLANS",        "HGW配下模擬 (動的)"],
+        ["HGW_DYN_VLANS",        "HGW配下模擬 (動的)"],
         ["HGW_FIX_VLANS",    "HGW配下模擬 (固定)"],
     );
     for my $cat (@mape_categories) {
@@ -166,8 +167,8 @@ sub check_config {
         die $msg;
     }
 
-    # BR_IPV4_POOL の /16 固定検証 (アドレス衝突防止のため)
-    my $pool_raw = $ENV{BR_IPV4_POOL} || '';
+    # MAPE_DYN_IPV4_POOL の /16 固定検証 (アドレス衝突防止のため)
+    my $pool_raw = $ENV{MAPE_DYN_IPV4_POOL} || '';
     my ($pool_ip, $pool_mask) = split(/\//, $pool_raw);
     $pool_mask ||= $ENV{BR_IPV4_MASK} || '';
     
@@ -175,11 +176,11 @@ sub check_config {
     if ($pool_mask ne '16' || scalar(@pool_octets) != 4) {
         my $msg = "\n" .
             "=" x 80 . "\n" .
-            "[ERROR] map-e.conf BR_IPV4_POOL 設定エラー\n" .
-            "BR_IPV4_POOL はアドレス衝突防止のため /16 固定である必要があります (現在の設定: '$pool_raw')。\n" .
+            "[ERROR] map-e.conf MAPE_DYN_IPV4_POOL 設定エラー\n" .
+            "MAPE_DYN_IPV4_POOL はアドレス衝突防止のため /16 固定である必要があります (現在の設定: '$pool_raw')。\n" .
             "Kea flex-option の式言語制約により、/16 以外のプレフィックス長 (/24, /17 等) では\n" .
             "クライアント間のアドレス衝突やプール逸脱が発生するため使用できません。\n" .
-            "map-e.conf で BR_IPV4_POOL=\"x.x.0.0/16\" (例: \"10.248.0.0/16\") のように /16 で設定してください。\n" .
+            "map-e.conf で MAPE_DYN_IPV4_POOL=\"x.x.0.0/16\" (例: \"10.248.0.0/16\") のように /16 で設定してください。\n" .
             "=" x 80 . "\n";
         die $msg;
     }
@@ -451,9 +452,9 @@ sub load_conf_file {
 #                              -> MAPE_RULE_IPV6_PREFIX=5f00:3aa::
 #                                 MAPE_RULE_IPV6_LEN=32)
 sub _derive_provisioning_vars {
-    # BR_IPV4_POOL が "192.168.0.0/16" 等の CIDR 形式で指定されている場合のパース
-    if ($ENV{'BR_IPV4_POOL'} && $ENV{'BR_IPV4_POOL'} =~ m{^([^/]+)/(\d+)$}) {
-        $ENV{'BR_IPV4_POOL'} = $1;
+    # MAPE_DYN_IPV4_POOL が "192.168.0.0/16" 等の CIDR 形式で指定されている場合のパース
+    if ($ENV{'MAPE_DYN_IPV4_POOL'} && $ENV{'MAPE_DYN_IPV4_POOL'} =~ m{^([^/]+)/(\d+)$}) {
+        $ENV{'MAPE_DYN_IPV4_POOL'} = $1;
         $ENV{'BR_IPV4_MASK'} = $2;
     } else {
         $ENV{'BR_IPV4_MASK'} ||= 16;
@@ -469,7 +470,7 @@ sub _derive_provisioning_vars {
 
     # MAPE_FLAT_RULE_IPV6_PREFIX / MAPE_FLAT_RULE_IPV6_LEN : BASE_SUBNET から算出
     #   ※ gen_kea_configs.pl が使う MAPE_RULE_IPV6_PREFIX / MAPE_RULE_IPV6_LEN
-    #      (PD_POOL 由来の /40 委譲プレフィックス) とは全く別物であり、
+    #      (PD_DYN_PREFIX_BASE 由来の /40 委譲プレフィックス) とは全く別物であり、
     #      同名にすると gen_kea_configs.pl 側の "|| デフォルト値" が
     #      効かなくなってしまうため、必ず別名にすること。
     if ($ENV{'BASE_SUBNET'} && !defined $ENV{'MAPE_FLAT_RULE_IPV6_PREFIX'}) {
@@ -480,45 +481,45 @@ sub _derive_provisioning_vars {
         $ENV{'MAPE_FLAT_RULE_IPV6_LEN'} = scalar(@hextets) * 16;
     }
 
-    # MAPE_PD_PREFIX : DHCPv6-PD動的セグメント用プール(PD_POOL)の接続文字列表現。
+    # MAPE_PD_PREFIX : DHCPv6-PD動的セグメント用プール(PD_DYN_PREFIX_BASE)の接続文字列表現。
     #   mape_calc.tmpl の calc_ipv4_from_dhcp_prefix() が、CEへ委譲された
     #   /56プレフィックスとこのプール基点(/40)との差分からIPv4第4オクテットを
     #   算出する際に参照する。未定義のまま(空文字列)だと IPv6Network() が
     #   例外を送出し、常にフォールバック値(*.PD_V4_OCTET3.0)を返してしまう
     #   (=全CEが同一IPv4になる)ため、他の派生変数と同様にここで補完する。
-    #   例: BASE_SUBNET=5f00:3aa, PD_POOL=2000 -> MAPE_PD_PREFIX=5f00:3aa:2000:
-    if ($ENV{'BASE_SUBNET'} && $ENV{'PD_POOL'} && !defined $ENV{'MAPE_PD_PREFIX'}) {
-        $ENV{'MAPE_PD_PREFIX'} = "$ENV{'BASE_SUBNET'}:$ENV{'PD_POOL'}:";
+    #   例: BASE_SUBNET=5f00:3aa, PD_DYN_PREFIX_BASE=2000 -> MAPE_PD_PREFIX=5f00:3aa:2000:
+    if ($ENV{'BASE_SUBNET'} && $ENV{'PD_DYN_PREFIX_BASE'} && !defined $ENV{'MAPE_PD_PREFIX'}) {
+        $ENV{'MAPE_PD_PREFIX'} = "$ENV{'BASE_SUBNET'}:$ENV{'PD_DYN_PREFIX_BASE'}:";
     }
 
-    # MAPE_PD_FIX_PREFIX : ④DHCPv6-PD固定用プール(PD_FIX_POOL)の接続文字列表現。
+    # MAPE_PD_FIX_PREFIX : ④DHCPv6-PD固定用プール(PD_FIX_PREFIX_BASE)の接続文字列表現。
     #   MAPE_PD_PREFIX(②用)と同じ要領で、mape_calc.pyのclassify_segment()が
     #   受信したIPv6プレフィックスを④(PD固定)と判定するために参照する。
-    #   例: BASE_SUBNET=5f00:3aa, PD_FIX_POOL=4000 -> MAPE_PD_FIX_PREFIX=5f00:3aa:4000:
-    if ($ENV{'BASE_SUBNET'} && $ENV{'PD_FIX_POOL'} && !defined $ENV{'MAPE_PD_FIX_PREFIX'}) {
-        $ENV{'MAPE_PD_FIX_PREFIX'} = "$ENV{'BASE_SUBNET'}:$ENV{'PD_FIX_POOL'}:";
+    #   例: BASE_SUBNET=5f00:3aa, PD_FIX_PREFIX_BASE=4000 -> MAPE_PD_FIX_PREFIX=5f00:3aa:4000:
+    if ($ENV{'BASE_SUBNET'} && $ENV{'PD_FIX_PREFIX_BASE'} && !defined $ENV{'MAPE_PD_FIX_PREFIX'}) {
+        $ENV{'MAPE_PD_FIX_PREFIX'} = "$ENV{'BASE_SUBNET'}:$ENV{'PD_FIX_PREFIX_BASE'}:";
     }
 
     # MAPE_HGW_PREFIX : ⑤HGW配下模擬動的用の接続文字列表現。
-    #   実機HGW準拠: 各VLANの親 /56 (${HGW_BR_BASE}+VLAN) から RA (/64) と DHCP-PD (/60) を切り出し提供。
-    #   例: BASE_SUBNET=5f00:3aa, HGW_BR_BASE=5000 -> MAPE_HGW_PREFIX=5f00:3aa:5000:
+    #   実機HGW準拠: 各VLANの親 /56 (${HGW_DYN_PREFIX_BASE}+VLAN) から RA (/64) と DHCP-PD (/60) を切り出し提供。
+    #   例: BASE_SUBNET=5f00:3aa, HGW_DYN_PREFIX_BASE=5000 -> MAPE_HGW_PREFIX=5f00:3aa:5000:
     if ($ENV{'BASE_SUBNET'} && !defined $ENV{'MAPE_HGW_PREFIX'}) {
-        my $pfx = $ENV{'HGW_BR_BASE'} || "5000";
+        my $pfx = $ENV{'HGW_DYN_PREFIX_BASE'} || "5000";
         $ENV{'MAPE_HGW_PREFIX'} = "$ENV{'BASE_SUBNET'}:$pfx:";
     }
 
     # MAPE_HGW_FIX_PREFIX : ⑥HGW配下模擬固定用の接続文字列表現。
-    #   実機HGW準拠: 各VLANの親 /56 (${HGW_FIX_BR_BASE}+VLAN) から RA (/64) と DHCP-PD (/60) を切り出し提供。
-    #   例: BASE_SUBNET=5f00:3aa, HGW_FIX_BR_BASE=6000 -> MAPE_HGW_FIX_PREFIX=5f00:3aa:6000:
+    #   実機HGW準拠: 各VLANの親 /56 (${HGW_FIX_PREFIX_BASE}+VLAN) から RA (/64) と DHCP-PD (/60) を切り出し提供。
+    #   例: BASE_SUBNET=5f00:3aa, HGW_FIX_PREFIX_BASE=6000 -> MAPE_HGW_FIX_PREFIX=5f00:3aa:6000:
     if ($ENV{'BASE_SUBNET'} && !defined $ENV{'MAPE_HGW_FIX_PREFIX'}) {
-        my $pfx = $ENV{'HGW_FIX_BR_BASE'} || "6000";
+        my $pfx = $ENV{'HGW_FIX_PREFIX_BASE'} || "6000";
         $ENV{'MAPE_HGW_FIX_PREFIX'} = "$ENV{'BASE_SUBNET'}:$pfx:";
     }
 }
 
 # ---------------------------------------------------------------------------
 # VLANごとのSLAACプレフィックス(4番目hextet)算出 (方針.md 3.2節)
-#   4番目のhextet = <BASE>(SLAAC_BR_BASE等) + VLAN ID の10進加算。
+#   4番目のhextet = <BASE>(SLAAC_DYN_PREFIX_BASE等) + VLAN ID の10進加算。
 #   例: calc_vlan_prefix("5f00:3aa", 1000, 901) -> "5f00:3aa:1901"
 #
 #   注意: BASE / VLAN はともに「0-9の数字のみ」で運用するルール

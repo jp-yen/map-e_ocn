@@ -80,12 +80,12 @@ my $br6 = MapeCommon::calc_br_ipv6(
     br_ipv4_addr => $ENV{BR_IPV4_ADDR},
 );
 my @specs = (
-    ["slaac_dyn", $ENV{SLAAC_BR_BASE},       $ENV{SLAAC_DYN_VLANS}, 1],
-    ["pd_dyn",    $ENV{PD_POOL},             $ENV{PD_DYN_VLANS},    1],
-    ["slaac_fix", $ENV{SLAAC_FIX_BR_PREFIX}, $ENV{SLAAC_FIX_VLANS}, 0],
-    ["pd_fix",    $ENV{PD_FIX_POOL},         $ENV{PD_FIX_VLANS},    0],
-    ["hgw_dyn",   $ENV{HGW_BR_BASE},         $ENV{HGW_VLANS},       1],
-    ["hgw_fix",   $ENV{HGW_FIX_BR_BASE},     $ENV{HGW_FIX_VLANS},   0],
+    ["slaac_dyn", $ENV{SLAAC_DYN_PREFIX_BASE},       $ENV{SLAAC_DYN_VLANS}, 1],
+    ["pd_dyn",    $ENV{PD_DYN_PREFIX_BASE},             $ENV{PD_DYN_VLANS},    1],
+    ["slaac_fix", $ENV{SLAAC_FIX_PREFIX_BASE}, $ENV{SLAAC_FIX_VLANS}, 0],
+    ["pd_fix",    $ENV{PD_FIX_PREFIX_BASE},         $ENV{PD_FIX_VLANS},    0],
+    ["hgw_dyn",   $ENV{HGW_DYN_PREFIX_BASE},         $ENV{HGW_DYN_VLANS},       1],
+    ["hgw_fix",   $ENV{HGW_FIX_PREFIX_BASE},     $ENV{HGW_FIX_VLANS},   0],
 );
 my @out_cases;
 for my $s (@specs) {
@@ -116,8 +116,8 @@ print encode_json({
     brPrefix   => $ENV{BR_PREFIX},
     brIpv4Addr => $ENV{BR_IPV4_ADDR},
     brIpv6     => $br6,
-    poolNet    => $ENV{BR_IPV4_POOL},
-    mapeIf     => $ENV{MAPE_IF},
+    poolNet    => $ENV{MAPE_DYN_IPV4_POOL},
+    accessIf   => $ENV{ACCESS_IF},
     cases      => \@out_cases,
 });
 """
@@ -154,14 +154,14 @@ print encode_json({
         )
 
     js_by_id = {x["id"]: x for x in js_data["cases"]}
-    mape_if = perl_data["mapeIf"]
+    access_if = perl_data["accessIf"]
     checked = 0
 
     for c in js_cases:
         cid = c["id"]
         vlan = c["vlan"]
         prefix = c["prefix"]
-        dev = f"{mape_if}.{vlan}"
+        dev = f"{access_if}.{vlan}"
 
         # Python calc_map_e_params (mape_calc.py)
         py_res = mape_calc.calc_map_e_params(prefix, dev=dev)

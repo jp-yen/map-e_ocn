@@ -73,7 +73,7 @@ def load_static_ip_notes():
     if target_path:
         dyn_vlans = set()
         try:
-            for k in ("SLAAC_DYN_VLANS", "PD_DYN_VLANS", "HGW_VLANS"):
+            for k in ("SLAAC_DYN_VLANS", "PD_DYN_VLANS", "HGW_DYN_VLANS"):
                 dyn_vlans.update(str(v) for v in APP_CONFIG.get_vlan_list(k, []))
         except Exception:
             pass
@@ -249,7 +249,7 @@ def classify_mape_mode(prefix_str, vlan_str, ce_ip6, config=None):
         for key, defaults, mode_label in _VLAN_MODE_TABLE:
             if vlan in cfg.get_vlan_list(key, defaults):
                 return mode_label
-        if vlan in cfg.get_vlan_list("HGW_VLANS", []):
+        if vlan in cfg.get_vlan_list("HGW_DYN_VLANS", []):
             return _format_hgw_mode(is_fixed=False, is_pd=is_hgw_pd)
         if vlan in cfg.get_vlan_list("HGW_FIX_VLANS", []):
             return _format_hgw_mode(is_fixed=True, is_pd=is_hgw_pd)

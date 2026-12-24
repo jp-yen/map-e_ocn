@@ -17,7 +17,7 @@ Debian Linux 上に OCN MAP-E（OCNバーチャルコネクト）および PPPoE
   * *※ 各サーバー機能（BIND9 / Kea / radvd / chrony / PPPoE 等）はすべて Docker コンテナで動作するため、ホスト OS への個別インストールは不要です。*
 * **ネットワーク構成**:
   * **管理用 NIC (`MGT_IF`)**: SSH 接続・Web ダッシュボード用のポート（例: `eth0`）
-  * **WAN 用 NIC (`MAPE_IF`)**: CE ルーター群を収容する 802.1Q タグ VLAN トランクポート（例: `eth1`）
+  * **アクセス網側インターフェース (`ACCESS_IF`)**: CE ルーター群を収容する 802.1Q タグ VLAN トランク / Untag ポート（例: `eth1`）
 * **実行ユーザー**:
   * `docker` グループに所属した一般ユーザーでの実行を推奨します。
 
@@ -85,16 +85,16 @@ http://<サーバー管理IP>:1600/config
 各タブで環境に合わせて設定を入力します（MAP-E は **1 VLAN 1台収容** です）：
 
 1. **`1️⃣ VLAN` タブ**:
-   * **外部接続 Central NAT**: 検証用 CE から外部インターネットへ抜ける必要がある場合のみ IPv4（`NAT_ENABLED`）や IPv6（`NAT6_ENABLED`）を有効化（いずれも既定: 無効）。
+   * **外部接続 Central NAT**: 検証用 CE から外部インターネットへ抜ける必要がある場合のみ IPv4（`NAT4_ENABLED`）や IPv6（`NAT6_ENABLED`）を有効化（いずれも既定: 無効）。
    * **各接続方式の VLAN ID**: 空白区切りで指定（方式間で重複しないように設定）。
      * SLAAC 動的 / DHCPv6-PD 動的 / SLAAC 固定 / DHCPv6-PD 固定 / HGW 配下模擬（動的・固定） / PPPoE
-   * **物理・管理 IF 詳細**: WAN トランクポート（`MAPE_IF`: 例 `eth1`）、外部 DNS（`SYSTEM_DNS`）、NTP（`SYSTEM_NTP`）等を確認。
+   * **物理・管理 IF 詳細**: アクセス網側インターフェース（`ACCESS_IF`: 例 `eth1`）、外部 DNS（`SYSTEM_DNS`）、NTP（`SYSTEM_NTP`）等を確認。
 2. **`2️⃣ PPPoE 設定` タブ**（PPPoE を使う場合）:
    * サービス定義（VRF 閉域の有効/無効など）およびユーザーアカウントをテーブルまたは CSV 一括編集で入力。
 3. **`3️⃣ IPoE (MAP-E) 共通` タブ**:
    * 固定 IPv4 方式を使う場合は「固定 IP マッピング」に `VLAN番号` と `固定IPv4/マスク` を登録。
    * 必要に応じて DDNS ホスト名マッピングを登録。
-   * 動的 IPv4 プール（`BR_IPV4_POOL`、`/16` 固定）・基幹 IPv6 プレフィックス（`BASE_SUBNET`）・OCN 商用 IPv6 DNS 模擬（`OCN_IPV6_DNS_IPS`）等は下部の折りたたみ「IPoE (MAP-E) 共通パラメータ設定」から変更可能。
+   * 動的 IPv4 プール（`MAPE_DYN_IPV4_POOL`、`/16` 固定）・基幹 IPv6 プレフィックス（`BASE_SUBNET`）・OCN 商用 IPv6 DNS 模擬（`OCN_IPV6_DNS_IPS`）等は下部の折りたたみ「IPoE (MAP-E) 共通パラメータ設定」から変更可能。
 4. **`4️⃣ MAP-E 方式設定` タブ**:
    * 通常は既定値のままで問題ありません（各方式のプレフィックス起点等を変更したい場合のみ編集）。
 
@@ -141,7 +141,7 @@ ip link show
 ```
 
 > [!NOTE]
-> `central-nat` コンテナは `NAT_ENABLED="0"` / `NAT6_ENABLED="0"`（既定: 無効）でも `Up` 状態で常駐します。無効時は NAT ルールを一切設定せず待機しており、Web UI から有効化した際にそのまま切り替わります。
+> `central-nat` コンテナは `NAT4_ENABLED="0"` / `NAT6_ENABLED="0"`（既定: 無効）でも `Up` 状態で常駐します。無効時は NAT ルールを一切設定せず待機しており、Web UI から有効化した際にそのまま切り替わります。
 
 ### 3. ログの確認
 

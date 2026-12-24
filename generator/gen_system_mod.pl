@@ -54,22 +54,22 @@ sub generate_interfaces {
     my ($c) = @_;
 
     my $mgt_if            = $c->{mgt_if};
-    my $mape_if           = $c->{mape_if};
+    my $access_if           = $c->{access_if};
     my $br_if             = $c->{br_if};
     my $prov_if           = $c->{prov_if};
     my $base_subnet       = $c->{base_subnet};
-    my $br_gateway        = $c->{br_gateway} || '::ff0a';
-    my $slaac_br_base     = $c->{slaac_br_base};
-    my $slaac_fix_br_prefix = $c->{slaac_fix_br_prefix};
+    my $br_gw_suffix        = $c->{br_gw_suffix} || '::ff0a';
+    my $slaac_dyn_prefix_base     = $c->{slaac_dyn_prefix_base};
+    my $slaac_fix_prefix_base = $c->{slaac_fix_prefix_base};
     my $slaac_dyn_vlans   = $c->{slaac_dyn_vlans};
     my $pd_dyn_vlans      = $c->{pd_dyn_vlans};
     my $slaac_fix_vlans   = $c->{slaac_fix_vlans};
     my $pd_fix_vlans      = $c->{pd_fix_vlans};
     my $pppoe_vlans       = $c->{pppoe_vlans};
-    my $hgw_vlans         = $c->{hgw_vlans};
-    my $hgw_br_base       = $c->{hgw_br_base};
+    my $hgw_dyn_vlans         = $c->{hgw_dyn_vlans};
+    my $hgw_dyn_prefix_base       = $c->{hgw_dyn_prefix_base};
     my $hgw_fix_vlans     = $c->{hgw_fix_vlans};
-    my $hgw_fix_br_base   = $c->{hgw_fix_br_base};
+    my $hgw_fix_prefix_base   = $c->{hgw_fix_prefix_base};
     my $mgt_ip            = $c->{mgt_ip};
     my $mgt_mask          = $c->{mgt_mask};
     my $mgt_gw            = $c->{mgt_gw};
@@ -90,33 +90,36 @@ sub generate_interfaces {
     print "iface $mgt_if inet static\n";
     print "    address $mgt_addr_cidr\n";
     print "    gateway $mgt_gw\n\n";
-    print "iface $mape_if inet manual\n\n";
+    print "auto $access_if\n";
+    print "iface $access_if inet manual\n";
+    print "    up ip link set dev $access_if up\n";
+    print "    post-up ethtool -K $access_if rxvlan off || true\n\n";
 
     my %seen_vlan;
     foreach my $seg (build_vlan_segments([
-        { vlans => $slaac_dyn_vlans, type => 'slaac',   base => $slaac_br_base },
+        { vlans => $slaac_dyn_vlans, type => 'slaac',   base => $slaac_dyn_prefix_base },
         { vlans => $pd_dyn_vlans,    type => 'pd',      base => undef },
-        { vlans => $slaac_fix_vlans, type => 'slaac',   base => $slaac_fix_br_prefix },
+        { vlans => $slaac_fix_vlans, type => 'slaac',   base => $slaac_fix_prefix_base },
         { vlans => $pd_fix_vlans,    type => 'pd',      base => undef },
-        { vlans => $hgw_vlans,       type => 'hgw',     base => $hgw_br_base },
-        { vlans => $hgw_fix_vlans,   type => 'hgw_fix', base => $hgw_fix_br_base },
+        { vlans => $hgw_dyn_vlans,       type => 'hgw',     base => $hgw_dyn_prefix_base },
+        { vlans => $hgw_fix_vlans,   type => 'hgw_fix', base => $hgw_fix_prefix_base },
         { vlans => $pppoe_vlans,     type => 'pppoe',   base => undef },
     ])) {
         my $vlan = $seg->{v};
         next if $seen_vlan{$vlan}++;
-        my $vif = "$mape_if.$vlan";
+        my $vif = "$access_if.$vlan";
 
         if ($seg->{t} eq 'slaac') {
-            my $is_fix = (defined $slaac_fix_br_prefix && $seg->{b} eq $slaac_fix_br_prefix) ? 1 : 0;
-            _iface_slaac($vif, $mape_if, $vlan, $base_subnet, $seg->{b}, $br_gateway, $is_fix);
+            my $is_fix = (defined $slaac_fix_prefix_base && $seg->{b} eq $slaac_fix_prefix_base) ? 1 : 0;
+            _iface_slaac($vif, $access_if, $vlan, $base_subnet, $seg->{b}, $br_gw_suffix, $is_fix);
         } elsif ($seg->{t} eq 'hgw') {
-            _iface_hgw($vif, $mape_if, $vlan, $base_subnet, $seg->{b}, $br_gateway, 0);
+            _iface_hgw($vif, $access_if, $vlan, $base_subnet, $seg->{b}, $br_gw_suffix, 0);
         } elsif ($seg->{t} eq 'hgw_fix') {
-            _iface_hgw($vif, $mape_if, $vlan, $base_subnet, $seg->{b}, $br_gateway, 1);
+            _iface_hgw($vif, $access_if, $vlan, $base_subnet, $seg->{b}, $br_gw_suffix, 1);
         } elsif ($seg->{t} eq 'pppoe') {
-            _iface_pppoe($vif, $mape_if, $vlan);
+            _iface_pppoe($vif, $access_if, $vlan);
         } else {
-            _iface_pd($vif, $mape_if, $vlan);
+            _iface_pd($vif, $access_if, $vlan);
         }
     }
 
@@ -143,9 +146,9 @@ sub generate_interfaces {
 # _iface_slaac: SLAAC セグメント用 VLAN インターフェース stanza を出力
 # ---------------------------------------------------------------------------
 sub _iface_slaac {
-    my ($vif, $mape_if, $vlan, $base_subnet, $base, $br_gateway, $is_fix) = @_;
+    my ($vif, $access_if, $vlan, $base_subnet, $base, $br_gw_suffix, $is_fix) = @_;
     my $prefix = calc_vlan_prefix($base_subnet, $base, $vlan);
-    my $suffix = $br_gateway // '::ff0a';
+    my $suffix = $br_gw_suffix // '::ff0a';
     $suffix =~ s/^:+//;
     my $hextet4 = '';
     if (!$is_fix) {
@@ -159,7 +162,7 @@ sub _iface_slaac {
         iface $vif inet6 static
             address ${ip}/64
             accept_ra 0
-            pre-up ip link add link $mape_if name $vif type vlan id $vlan || true
+            pre-up ip link add link $access_if name $vif type vlan id $vlan || true
 
             post-down ip link del $vif || true
         STANZA
@@ -167,12 +170,12 @@ sub _iface_slaac {
 
 # ---------------------------------------------------------------------------
 # _iface_hgw: HGW配下模擬セグメント用 VLAN インターフェース stanza を出力
-#   RA /64 広報と同時に BR用ゲートウェイアドレス（BR_GATEWAY）を静的付与
+#   RA /64 広報と同時に BR用ゲートウェイアドレス（BR_GW_SUFFIX）を静的付与
 # ---------------------------------------------------------------------------
 sub _iface_hgw {
-    my ($vif, $mape_if, $vlan, $base_subnet, $base, $br_gateway, $is_fix) = @_;
+    my ($vif, $access_if, $vlan, $base_subnet, $base, $br_gw_suffix, $is_fix) = @_;
     my $prefix = calc_vlan_prefix($base_subnet, $base, $vlan);
-    my $suffix = $br_gateway // '::ff0a';
+    my $suffix = $br_gw_suffix // '::ff0a';
     $suffix =~ s/^:+//;
     my $hextet4 = '';
     if (!$is_fix) {
@@ -186,7 +189,7 @@ sub _iface_hgw {
         iface $vif inet6 static
             address ${ip}/64
             accept_ra 0
-            pre-up ip link add link $mape_if name $vif type vlan id $vlan || true
+            pre-up ip link add link $access_if name $vif type vlan id $vlan || true
             post-down ip link del $vif || true
         STANZA
 }
@@ -195,11 +198,11 @@ sub _iface_hgw {
 # _iface_pd: PD（DHCPv6-PD）セグメント用 VLAN インターフェース stanza を出力
 # ---------------------------------------------------------------------------
 sub _iface_pd {
-    my ($vif, $mape_if, $vlan) = @_;
+    my ($vif, $access_if, $vlan) = @_;
     print <<~"STANZA";
         auto $vif
         iface $vif inet6 manual
-            pre-up ip link add link $mape_if name $vif type vlan id $vlan || true
+            pre-up ip link add link $access_if name $vif type vlan id $vlan || true
             up ip link set dev $vif up
             up printf 0 > /proc/sys/net/ipv6/conf/${vif}/accept_ra
             up printf 0 > /proc/sys/net/ipv6/conf/${vif}/autoconf
@@ -211,11 +214,11 @@ sub _iface_pd {
 # _iface_pppoe: PPPoE 専用 VLAN インターフェース stanza を出力（IP アドレスなし）
 # ---------------------------------------------------------------------------
 sub _iface_pppoe {
-    my ($vif, $mape_if, $vlan) = @_;
+    my ($vif, $access_if, $vlan) = @_;
     print <<~"STANZA";
         auto $vif
         iface $vif inet manual
-            pre-up ip link add link $mape_if name $vif type vlan id $vlan || true
+            pre-up ip link add link $access_if name $vif type vlan id $vlan || true
             up ip link set dev $vif up
             up printf 0 > /proc/sys/net/ipv6/conf/${vif}/disable_ipv6
             post-down ip link del $vif || true

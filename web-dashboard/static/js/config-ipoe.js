@@ -109,15 +109,15 @@ function updateConfigCurrentValueDisplays() {
     const baseSubnet = (getVal('cfg_BASE_SUBNET', '2400:4150') || '2400:4150').replace(/:+$/, '');
     const brPrefixRaw = getVal('cfg_BR_PREFIX', '${BASE_SUBNET}:3620') || '${BASE_SUBNET}:3620';
     const provPrefixRaw = getVal('cfg_MAPE_PROV_PREFIX', '${BASE_SUBNET}:99') || '${BASE_SUBNET}:99';
-    const brGateway = getVal('cfg_BR_GATEWAY', '::ff0a') || '::ff0a';
+    const brGateway = getVal('cfg_BR_GW_SUFFIX', '::ff0a') || '::ff0a';
 
-    // Tab 4 values (also used in BR_GATEWAY preview)
-    const slaacBase = getVal('cfg_SLAAC_BR_BASE', '1000') || '1000';
-    const slaacFixPrefix = getVal('cfg_SLAAC_FIX_BR_PREFIX', '3000') || '3000';
-    const pdPool = getVal('cfg_PD_POOL', '2000') || '2000';
-    const pdFixPool = getVal('cfg_PD_FIX_POOL', '4000') || '4000';
-    const hgwBase = getVal('cfg_HGW_BR_BASE', '5000') || '5000';
-    const hgwFixBase = getVal('cfg_HGW_FIX_BR_BASE', '6000') || '6000';
+    // Tab 4 values (also used in BR_GW_SUFFIX preview)
+    const slaacBase = getVal('cfg_SLAAC_DYN_PREFIX_BASE', '1000') || '1000';
+    const slaacFixPrefix = getVal('cfg_SLAAC_FIX_PREFIX_BASE', '3000') || '3000';
+    const pdPool = getVal('cfg_PD_DYN_PREFIX_BASE', '2000') || '2000';
+    const pdFixPool = getVal('cfg_PD_FIX_PREFIX_BASE', '4000') || '4000';
+    const hgwBase = getVal('cfg_HGW_DYN_PREFIX_BASE', '5000') || '5000';
+    const hgwFixBase = getVal('cfg_HGW_FIX_PREFIX_BASE', '6000') || '6000';
 
     const setDisplay = (id, text) => {
       const el = document.getElementById(id);
@@ -132,7 +132,7 @@ function updateConfigCurrentValueDisplays() {
     setDisplay('cur_BR_PREFIX', formatCombinedPrefix(baseSubnet, brPrefixRaw, '48'));
     setDisplay('cur_MAPE_PROV_PREFIX', formatCombinedPrefix(baseSubnet, provPrefixRaw, '48'));
 
-    const gwEl = document.getElementById('cur_BR_GATEWAY');
+    const gwEl = document.getElementById('cur_BR_GW_SUFFIX');
     if (gwEl) {
       const gwSlaacDyn = formatCombinedSuffix(baseSubnet, slaacBase, brGateway, 'ff0a');
       const gwSlaacFix = formatCombinedSuffix(baseSubnet, slaacFixPrefix, brGateway, 'ff0a');
@@ -147,12 +147,12 @@ function updateConfigCurrentValueDisplays() {
     }
 
     // Tab 4: MAP-E 方式設定
-    setDisplay('cur_SLAAC_BR_BASE', formatCombinedPrefix(baseSubnet, slaacBase, '64'));
-    setDisplay('cur_SLAAC_FIX_BR_PREFIX', formatCombinedPrefix(baseSubnet, slaacFixPrefix, '64'));
-    setDisplay('cur_PD_POOL', formatCombinedPrefix(baseSubnet, pdPool, '56'));
-    setDisplay('cur_PD_FIX_POOL', formatCombinedPrefix(baseSubnet, pdFixPool, '56'));
-    setDisplay('cur_HGW_BR_BASE', formatCombinedPrefix(baseSubnet, hgwBase, '64'));
-    setDisplay('cur_HGW_FIX_BR_BASE', formatCombinedPrefix(baseSubnet, hgwFixBase, '64'));
+    setDisplay('cur_SLAAC_DYN_PREFIX_BASE', formatCombinedPrefix(baseSubnet, slaacBase, '64'));
+    setDisplay('cur_SLAAC_FIX_PREFIX_BASE', formatCombinedPrefix(baseSubnet, slaacFixPrefix, '64'));
+    setDisplay('cur_PD_DYN_PREFIX_BASE', formatCombinedPrefix(baseSubnet, pdPool, '56'));
+    setDisplay('cur_PD_FIX_PREFIX_BASE', formatCombinedPrefix(baseSubnet, pdFixPool, '56'));
+    setDisplay('cur_HGW_DYN_PREFIX_BASE', formatCombinedPrefix(baseSubnet, hgwBase, '64'));
+    setDisplay('cur_HGW_FIX_PREFIX_BASE', formatCombinedPrefix(baseSubnet, hgwFixBase, '64'));
   } catch (err) {
     console.error('Failed to update current value displays:', err);
   }

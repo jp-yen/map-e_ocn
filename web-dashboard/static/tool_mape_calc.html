@@ -61,7 +61,7 @@
           <span>ℹ️</span> <span id="bannerTitle">SLAAC 動的セグメント</span>
         </div>
         <div class="mode-banner-desc" id="bannerDesc">
-          VLANごとの RA プレフィックス (SLAAC_BR_BASE + VLAN) からIPv6を構成。商用 OCN 仕様により 1,008 ポート制限を行います。
+          VLANごとの RA プレフィックス (SLAAC_DYN_PREFIX_BASE + VLAN) からIPv6を構成。商用 OCN 仕様により 1,008 ポート制限を行います。
         </div>
       </div>
 
@@ -124,32 +124,32 @@
             <input type="text" class="form-control mono" id="cfg_br_ipv4_addr" value="100.127.255.255" oninput="calculate()">
           </div>
           <div class="form-group">
-            <label class="form-label">BR_IPV4_POOL</label>
-            <input type="text" class="form-control mono" id="cfg_br_ipv4_pool" value="10.218.0.0/16" oninput="calculate()">
+            <label class="form-label">MAPE_DYN_IPV4_POOL</label>
+            <input type="text" class="form-control mono" id="cfg_mape_dyn_ipv4_pool" value="10.218.0.0/16" oninput="calculate()">
           </div>
           <div class="form-group">
-            <label class="form-label">SLAAC_BR_BASE</label>
-            <input type="text" class="form-control mono" id="cfg_slaac_br_base" value="1000" oninput="calculate()">
+            <label class="form-label">SLAAC_DYN_PREFIX_BASE</label>
+            <input type="text" class="form-control mono" id="cfg_slaac_dyn_prefix_base" value="1000" oninput="calculate()">
           </div>
           <div class="form-group">
-            <label class="form-label">SLAAC_FIX_BR_PREFIX</label>
-            <input type="text" class="form-control mono" id="cfg_slaac_fix_br_prefix" value="3000" oninput="calculate()">
+            <label class="form-label">SLAAC_FIX_PREFIX_BASE</label>
+            <input type="text" class="form-control mono" id="cfg_slaac_fix_prefix_base" value="3000" oninput="calculate()">
           </div>
           <div class="form-group">
-            <label class="form-label">PD_POOL</label>
-            <input type="text" class="form-control mono" id="cfg_pd_pool" value="2000" oninput="calculate()">
+            <label class="form-label">PD_DYN_PREFIX_BASE</label>
+            <input type="text" class="form-control mono" id="cfg_pd_dyn_prefix_base" value="2000" oninput="calculate()">
           </div>
           <div class="form-group">
-            <label class="form-label">PD_FIX_POOL</label>
-            <input type="text" class="form-control mono" id="cfg_pd_fix_pool" value="4000" oninput="calculate()">
+            <label class="form-label">PD_FIX_PREFIX_BASE</label>
+            <input type="text" class="form-control mono" id="cfg_pd_fix_prefix_base" value="4000" oninput="calculate()">
           </div>
           <div class="form-group">
-            <label class="form-label">HGW_BR_BASE</label>
-            <input type="text" class="form-control mono" id="cfg_hgw_br_base" value="5000" oninput="calculate()">
+            <label class="form-label">HGW_DYN_PREFIX_BASE</label>
+            <input type="text" class="form-control mono" id="cfg_hgw_dyn_prefix_base" value="5000" oninput="calculate()">
           </div>
           <div class="form-group">
-            <label class="form-label">HGW_FIX_BR_BASE</label>
-            <input type="text" class="form-control mono" id="cfg_hgw_fix_br_base" value="6000" oninput="calculate()">
+            <label class="form-label">HGW_FIX_PREFIX_BASE</label>
+            <input type="text" class="form-control mono" id="cfg_hgw_fix_prefix_base" value="6000" oninput="calculate()">
           </div>
         </div>
       </details>
@@ -303,7 +303,7 @@
   </div>
 
   <script src="/js/mape-calc-core.js?v=20261211_refactor"></script>
-  <script src="/js/tool-mape-calc.js?v=20261211_refactor"></script>
+  <script src="/js/tool-mape-calc.js?v=20261224_rename_vars"></script>
   <!-- Theme Manager Integration -->
   <script src="/js/bearded-themes.js?v=20261004_banana"></script>
   <script src="/js/theme-manager.js?v=20261004_banana"></script>

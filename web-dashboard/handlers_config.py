@@ -39,11 +39,11 @@ class ConfigApiMixin:
         br_ipv4_addr = _g("BR_IPV4_ADDR", "100.127.255.255")
         slaac_dyn_vlans = _g("SLAAC_DYN_VLANS", "")
         pd_dyn_vlans = _g("PD_DYN_VLANS", "")
-        hgw_vlans = _g("HGW_VLANS", "")
+        hgw_dyn_vlans = _g("HGW_DYN_VLANS", "")
 
         br_ipv6 = calc_br_ipv6(br_prefix, br_ipv4_addr)
 
-        dyn_vlans = set(slaac_dyn_vlans.split() + pd_dyn_vlans.split() + hgw_vlans.split())
+        dyn_vlans = set(slaac_dyn_vlans.split() + pd_dyn_vlans.split() + hgw_dyn_vlans.split())
         static_entries = []
         static_path = resolve_config_path(
             "map-e-static-ip.conf",
@@ -67,19 +67,19 @@ class ConfigApiMixin:
             "BASE_SUBNET": base_subnet,
             "BR_PREFIX": br_prefix,
             "BR_IPV4_ADDR": br_ipv4_addr,
-            "BR_IPV4_POOL": _g("BR_IPV4_POOL", APP_CONFIG.get("BR_IPV4_POOL", "100.99.0.0/16")),
+            "MAPE_DYN_IPV4_POOL": _g("MAPE_DYN_IPV4_POOL", APP_CONFIG.get("MAPE_DYN_IPV4_POOL", "100.99.0.0/16")),
             "BR_IPV6": br_ipv6,
-            "SLAAC_BR_BASE": _g("SLAAC_BR_BASE", "1000"),
-            "SLAAC_FIX_BR_PREFIX": _g("SLAAC_FIX_BR_PREFIX", "3000"),
-            "PD_POOL": _g("PD_POOL", "2000"),
-            "PD_FIX_POOL": _g("PD_FIX_POOL", "4000"),
-            "HGW_BR_BASE": _g("HGW_BR_BASE", "5000"),
-            "HGW_FIX_BR_BASE": _g("HGW_FIX_BR_BASE", "6000"),
+            "SLAAC_DYN_PREFIX_BASE": _g("SLAAC_DYN_PREFIX_BASE", "1000"),
+            "SLAAC_FIX_PREFIX_BASE": _g("SLAAC_FIX_PREFIX_BASE", "3000"),
+            "PD_DYN_PREFIX_BASE": _g("PD_DYN_PREFIX_BASE", "2000"),
+            "PD_FIX_PREFIX_BASE": _g("PD_FIX_PREFIX_BASE", "4000"),
+            "HGW_DYN_PREFIX_BASE": _g("HGW_DYN_PREFIX_BASE", "5000"),
+            "HGW_FIX_PREFIX_BASE": _g("HGW_FIX_PREFIX_BASE", "6000"),
             "SLAAC_DYN_VLANS": slaac_dyn_vlans,
             "PD_DYN_VLANS": pd_dyn_vlans,
             "SLAAC_FIX_VLANS": _g("SLAAC_FIX_VLANS", ""),
             "PD_FIX_VLANS": _g("PD_FIX_VLANS", ""),
-            "HGW_VLANS": hgw_vlans,
+            "HGW_DYN_VLANS": hgw_dyn_vlans,
             "HGW_FIX_VLANS": _g("HGW_FIX_VLANS", ""),
             "static_entries": static_entries,
         })

@@ -72,18 +72,38 @@ async function loadData(manual = false) {
     document.getElementById('badge-mape').textContent = mapeClients.length;
 
     // Render PPPoE Server Info Banner
-    if (data.pppoe_servers && data.pppoe_servers.length > 0) {
-      const banner = document.getElementById('pppoeServerInfoBanner');
-      banner.innerHTML = data.pppoe_servers.map(s => {
-        const srv = s.service_name || s.ac_name;
-        const vrfClass = s.vrf_enabled ? ' server-ac-badge--vrf' : '';
-        return `
+    const banner = document.getElementById('pppoeServerInfoBanner');
+    if (banner) {
+      const items = [];
+      if (data.pppoe_servers && data.pppoe_servers.length > 0) {
+        data.pppoe_servers.forEach(s => {
+          const srv = s.service_name || s.ac_name;
+          const vrfClass = s.vrf_enabled ? ' server-ac-badge--vrf' : '';
+          items.push(`
             <div class="server-info-item">
               <span class="server-ac-badge${vrfClass}" style="${getServiceBadgeStyle(srv)}">${srv}</span>
               ${s.vrf_enabled ? `<span class="server-detail" style="color:var(--accent-yellow); font-size:11px; font-weight:600;">🔒 VRF閉域</span>` : ''}
             </div>
-          `;
-      }).join('');
+          `);
+        });
+      }
+      const ifParts = [];
+      if (data.pppoe_untag) {
+        ifParts.push(`Untag (${data.access_if || 'eth1'})`);
+      }
+      if (Array.isArray(data.pppoe_vlans) && data.pppoe_vlans.length > 0) {
+        ifParts.push(`VLAN ${data.pppoe_vlans.join(', ')}`);
+      }
+      if (ifParts.length > 0) {
+        items.push(`
+          <div class="server-info-item">
+            <span class="server-detail">待受IF: <strong style="color:var(--accent-cyan);">${ifParts.join(' + ')}</strong></span>
+          </div>
+        `);
+      }
+      if (items.length > 0) {
+        banner.innerHTML = items.join('');
+      }
     }
 
     // Render MAP-E BR Info Banner

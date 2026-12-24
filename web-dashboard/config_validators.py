@@ -15,7 +15,7 @@ _MAPE_VLAN_CATEGORIES = [
     ("PD_DYN_VLANS", "DHCP-PD (動的)"),
     ("SLAAC_FIX_VLANS", "SLAAC (固定)"),
     ("PD_FIX_VLANS", "DHCP-PD (固定)"),
-    ("HGW_VLANS", "HGW配下模擬 (動的)"),
+    ("HGW_DYN_VLANS", "HGW配下模擬 (動的)"),
     ("HGW_FIX_VLANS", "HGW配下模擬 (固定)"),
 ]
 
@@ -160,8 +160,9 @@ def _validate_static_ips(static_ips: Any, errors: List[str]) -> None:
 
 
 def _validate_mape_vlans(low_layer: Dict[str, Any], errors: List[str]) -> None:
-    """MAP-E 各接続方式間での VLAN ID 重複を検証する"""
+    """MAP-E 各接続方式間での VLAN ID 重複および最低1IF有効チェックを検証する"""
     seen_vlans: Dict[str, str] = {}
+    has_any_vlan = False
     for key, label in _MAPE_VLAN_CATEGORIES:
         vlan_val = low_layer.get(key, "")
         vlans = (
@@ -170,6 +171,8 @@ def _validate_mape_vlans(low_layer: Dict[str, Any], errors: List[str]) -> None:
             else [v.strip() for v in str(vlan_val).split() if v.strip()]
         )
         for v in vlans:
+            if v.isdigit():
+                has_any_vlan = True
             if v in seen_vlans:
                 errors.append(
                     f"MAP-E VLAN重複: VLAN {v} が「{seen_vlans[v]}」と「{label} ({key})」で重複しています。"
@@ -177,6 +180,23 @@ def _validate_mape_vlans(low_layer: Dict[str, Any], errors: List[str]) -> None:
                 )
             else:
                 seen_vlans[v] = f"{label} ({key})"
+
+    pppoe_val = low_layer.get("PPPOE_VLANS", "")
+    pppoe_vlans = (
+        [str(v).strip() for v in pppoe_val if str(v).strip()]
+        if isinstance(pppoe_val, list)
+        else [v.strip() for v in str(pppoe_val).split() if v.strip()]
+    )
+    if any(v.isdigit() for v in pppoe_vlans):
+        has_any_vlan = True
+
+    untag_val = low_layer.get("PPPOE_UNTAG", "0")
+    pppoe_untag = untag_val in ("1", 1, True)
+    if not has_any_vlan and not pppoe_untag:
+        errors.append(
+            "接続インターフェース未設定: MAP-E / PPPoE の収容 VLAN を 1 つ以上指定するか、"
+            "「Untag で PPPoE を待ち受ける (PPPOE_UNTAG)」を有効にしてください。"
+        )
 
 
 def validate_staging_config(staging: Dict[str, Any]) -> List[str]:

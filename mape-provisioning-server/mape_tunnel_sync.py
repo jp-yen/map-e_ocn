@@ -100,7 +100,7 @@ def psid_of(vlan, mc=None):
 def mape_vlans(cfg):
     keys = (
         "SLAAC_DYN_VLANS", "PD_DYN_VLANS", "SLAAC_FIX_VLANS",
-        "PD_FIX_VLANS", "HGW_VLANS", "HGW_FIX_VLANS",
+        "PD_FIX_VLANS", "HGW_DYN_VLANS", "HGW_FIX_VLANS",
     )
     vlans = set()
     for k in keys:
@@ -200,44 +200,44 @@ def desired_tunnels(mc):
     """{ipv4: {"ce6":..., "vif":..., "desc":..., "psid":..., "plen":...}} を返す"""
     cfg = mc._CFG
     base = cfg["BASE_SUBNET"]
-    mape_if = mc.MAPE_IF
+    access_if = mc.ACCESS_IF
     specs = []
     for v in cfg.get("SLAAC_DYN_VLANS", []):
-        h3 = int(cfg["SLAAC_BR_BASE"]) + v
+        h3 = int(cfg["SLAAC_DYN_PREFIX_BASE"]) + v
         p = psid_of(v, mc)
         specs.append((v, "slaac_dyn", f"{base}:{h3}:{p:02x}00::", "SLAAC動的 RA/64", p))
-    if cfg.get("PD_POOL"):
+    if cfg.get("PD_DYN_PREFIX_BASE"):
         for v in cfg.get("PD_DYN_VLANS", []):
-            h3 = int(cfg["PD_POOL"]) + v
+            h3 = int(cfg["PD_DYN_PREFIX_BASE"]) + v
             p = psid_of(v, mc)
             specs.append((v, "pd_dyn", f"{base}:{h3}:{p:02x}00::", "PD動的 PD/56", p))
-    if cfg.get("SLAAC_FIX_BR_PREFIX"):
+    if cfg.get("SLAAC_FIX_PREFIX_BASE"):
         for v in cfg.get("SLAAC_FIX_VLANS", []):
             if mc.load_static_map(mc.STATIC_IP_CONF_PATH, v):
-                h3 = int(cfg["SLAAC_FIX_BR_PREFIX"]) + v
+                h3 = int(cfg["SLAAC_FIX_PREFIX_BASE"]) + v
                 specs.append((v, "slaac_fix", f"{base}:{h3}::", "SLAAC固定 RA/64", 0))
-    if cfg.get("PD_FIX_POOL"):
+    if cfg.get("PD_FIX_PREFIX_BASE"):
         for v in cfg.get("PD_FIX_VLANS", []):
             if mc.load_static_map(mc.STATIC_IP_CONF_PATH, v):
-                h3 = int(cfg["PD_FIX_POOL"]) + v
+                h3 = int(cfg["PD_FIX_PREFIX_BASE"]) + v
                 specs.append((v, "pd_fix", f"{base}:{h3}::", "PD固定 PD/56", 0))
-    if cfg.get("HGW_BR_BASE"):
-        for v in cfg.get("HGW_VLANS", []):
-            h3 = int(cfg["HGW_BR_BASE"]) + v
+    if cfg.get("HGW_DYN_PREFIX_BASE"):
+        for v in cfg.get("HGW_DYN_VLANS", []):
+            h3 = int(cfg["HGW_DYN_PREFIX_BASE"]) + v
             p = psid_of(v, mc)
             specs.append((v, "hgw_dyn", f"{base}:{h3}:{p:02x}00::", "HGW動的 RA/64", p))
             specs.append((v, "hgw_dyn", f"{base}:{h3}:{p:02x}10::", "HGW動的 PD/60", p))
-    if cfg.get("HGW_FIX_BR_BASE"):
+    if cfg.get("HGW_FIX_PREFIX_BASE"):
         for v in cfg.get("HGW_FIX_VLANS", []):
             if mc.load_static_map(mc.STATIC_IP_CONF_PATH, v):
-                h3 = int(cfg["HGW_FIX_BR_BASE"]) + v
+                h3 = int(cfg["HGW_FIX_PREFIX_BASE"]) + v
                 specs.append((v, "hgw_fix", f"{base}:{h3}::", "HGW固定 RA/64", 0))
                 specs.append((v, "hgw_fix", f"{base}:{h3}:10::", "HGW固定 PD/60", 0))
 
     result = {}
     for vlan, seg, prefix, desc, cur_psid in specs:
         try:
-            vif = f"{mape_if}.{vlan}"
+            vif = f"{access_if}.{vlan}"
             v4, plen, is_slaac = mc._compute_target_v4("00:00:00:00:00:00", prefix, seg, dev=vif)[:3]
             ce6 = mc.convert_to_data_ipv6(prefix, str(v4), target_psid=cur_psid, is_slaac=is_slaac)
         except Exception as e:
@@ -312,11 +312,11 @@ def del_route(r, reason):
 # -----------------------------------------------------------------------------
 # 5. 近隣エントリの整理
 # -----------------------------------------------------------------------------
-def cleanup_neighbors(active_vifs, keep_ce6, mape_if):
+def cleanup_neighbors(active_vifs, keep_ce6, access_if):
     rc, out = run(["ip", "-6", "neigh", "show"])
     if rc != 0:
         return
-    prefix = f"{mape_if}."
+    prefix = f"{access_if}."
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 3 or "dev" not in parts:
@@ -422,17 +422,17 @@ def main():
     syslog.openlog("mape-tunnel-sync", syslog.LOG_PID, syslog.LOG_LOCAL0)
 
     mc = load_mape_calc()
-    mape_if = mc.MAPE_IF
+    access_if = mc.ACCESS_IF
 
     if args.flush:
         for r in current_tunnel_routes():
             del_route(r, "flush")
         remove_tunnel_dev()
-        cleanup_neighbors(set(), set(), mape_if)
+        cleanup_neighbors(set(), set(), access_if)
         return 0
 
     vlans = mape_vlans(mc._CFG)
-    active_vifs = {f"{mape_if}.{v}" for v in vlans}
+    active_vifs = {f"{access_if}.{v}" for v in vlans}
 
     # 1. VLAN インターフェースのアドレス整合 (旧 VLAN 割当の残骸を除去)
     if not args.no_addr_sync:
@@ -444,7 +444,7 @@ def main():
         for r in current_tunnel_routes():
             del_route(r, "no MAP-E VLAN")
         remove_tunnel_dev()
-        cleanup_neighbors(active_vifs, set(), mape_if)
+        cleanup_neighbors(active_vifs, set(), access_if)
         return 0
 
     # 2. トンネルデバイスおよび PBR・nftables の準備
@@ -468,7 +468,7 @@ def main():
     keep_ce6 = {r["ce6"] for r in current_tunnel_routes()}
     if DRY_RUN:
         keep_ce6 |= {d["ce6"] for d in desired.values()}
-    cleanup_neighbors(active_vifs, keep_ce6, mape_if)
+    cleanup_neighbors(active_vifs, keep_ce6, access_if)
     return 0
 
 

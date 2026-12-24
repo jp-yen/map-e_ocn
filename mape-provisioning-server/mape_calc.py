@@ -14,29 +14,29 @@ if _HERE not in sys.path:
 
 from mape_env import (  # noqa: F401
     BASE_SUBNET,
-    BR_GATEWAY,
+    BR_GW_SUFFIX,
     BR_IPV4_ADDR,
     BR_IPV4_MASK,
-    BR_IPV4_POOL,
+    MAPE_DYN_IPV4_POOL,
     BR_IPV6,
     CFG,
-    HGW_BR_BASE,
-    HGW_FIX_BR_BASE,
+    HGW_DYN_PREFIX_BASE,
+    HGW_FIX_PREFIX_BASE,
     HGW_FIX_VLANS,
     HGW_PD_DELEGATED_LEN,
-    HGW_VLANS,
+    HGW_DYN_VLANS,
     MAPE_HGW_FIX_PREFIX,
     MAPE_HGW_PREFIX,
-    MAPE_IF,
+    ACCESS_IF,
     MAPE_PD_FIX_PREFIX,
     MAPE_PD_PREFIX,
     PD_DYN_VLANS,
-    PD_FIX_POOL,
+    PD_FIX_PREFIX_BASE,
     PD_FIX_VLANS,
-    PD_POOL,
-    SLAAC_BR_BASE,
+    PD_DYN_PREFIX_BASE,
+    SLAAC_DYN_PREFIX_BASE,
     SLAAC_DYN_VLANS,
-    SLAAC_FIX_BR_PREFIX,
+    SLAAC_FIX_PREFIX_BASE,
     SLAAC_FIX_VLANS,
     _CFG,
 )
@@ -76,12 +76,12 @@ from mape_net import (  # noqa: F401
 
 # 6接続方式の定義テーブル: (segment, base_key, vlans_key, prefix_key, is_dyn)
 _MODE_SPECS = (
-    ("slaac_dyn", "SLAAC_BR_BASE",       "SLAAC_DYN_VLANS", None,                  True),
-    ("pd_dyn",    "PD_POOL",             "PD_DYN_VLANS",    "MAPE_PD_PREFIX",      True),
-    ("slaac_fix", "SLAAC_FIX_BR_PREFIX", "SLAAC_FIX_VLANS", None,                  False),
-    ("pd_fix",    "PD_FIX_POOL",         "PD_FIX_VLANS",    "MAPE_PD_FIX_PREFIX",  False),
-    ("hgw_dyn",   "HGW_BR_BASE",         "HGW_VLANS",       "MAPE_HGW_PREFIX",     True),
-    ("hgw_fix",   "HGW_FIX_BR_BASE",     "HGW_FIX_VLANS",   "MAPE_HGW_FIX_PREFIX", False),
+    ("slaac_dyn", "SLAAC_DYN_PREFIX_BASE",       "SLAAC_DYN_VLANS", None,                  True),
+    ("pd_dyn",    "PD_DYN_PREFIX_BASE",             "PD_DYN_VLANS",    "MAPE_PD_PREFIX",      True),
+    ("slaac_fix", "SLAAC_FIX_PREFIX_BASE", "SLAAC_FIX_VLANS", None,                  False),
+    ("pd_fix",    "PD_FIX_PREFIX_BASE",         "PD_FIX_VLANS",    "MAPE_PD_FIX_PREFIX",  False),
+    ("hgw_dyn",   "HGW_DYN_PREFIX_BASE",         "HGW_DYN_VLANS",       "MAPE_HGW_PREFIX",     True),
+    ("hgw_fix",   "HGW_FIX_PREFIX_BASE",     "HGW_FIX_VLANS",   "MAPE_HGW_FIX_PREFIX", False),
 )
 _MODE_BY_NAME = {m[0]: m for m in _MODE_SPECS}
 
@@ -92,7 +92,7 @@ def calc_psid_from_vlan(vlan_id):
 
 
 def calc_bmr_rule_v4_net(vlan_id):
-    """BR_IPV4_POOL (/16) から VLAN ID 向けの BMR Rule IPv4 /20 ネットワークを算出する"""
+    """MAPE_DYN_IPV4_POOL (/16) から VLAN ID 向けの BMR Rule IPv4 /20 ネットワークを算出する"""
     pool_octets = _get_ipv4_pool_network().network_address.exploded.split(".")
     v4_sub_idx = (int(vlan_id) - 1) % 16
     octet2 = (v4_sub_idx * 16) & 0xf0

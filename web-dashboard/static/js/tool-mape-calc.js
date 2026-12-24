@@ -6,19 +6,19 @@ let confVars = {
   BASE_SUBNET: "2400:4150",
   BR_PREFIX: "2400:4150:3620",
   BR_IPV4_ADDR: "100.127.255.255",
-  BR_IPV4_POOL: "10.218.0.0/16",
+  MAPE_DYN_IPV4_POOL: "10.218.0.0/16",
   BR_IPV6: "2400:4150:3620::647f:ffff",
-  SLAAC_BR_BASE: "1000",
-  SLAAC_FIX_BR_PREFIX: "3000",
-  PD_POOL: "2000",
-  PD_FIX_POOL: "4000",
-  HGW_BR_BASE: "5000",
-  HGW_FIX_BR_BASE: "6000",
+  SLAAC_DYN_PREFIX_BASE: "1000",
+  SLAAC_FIX_PREFIX_BASE: "3000",
+  PD_DYN_PREFIX_BASE: "2000",
+  PD_FIX_PREFIX_BASE: "4000",
+  HGW_DYN_PREFIX_BASE: "5000",
+  HGW_FIX_PREFIX_BASE: "6000",
   SLAAC_DYN_VLANS: "4",
   PD_DYN_VLANS: "5",
   SLAAC_FIX_VLANS: "6",
   PD_FIX_VLANS: "7",
-  HGW_VLANS: "8",
+  HGW_DYN_VLANS: "8",
   HGW_FIX_VLANS: "9",
   static_entries: [],
 };
@@ -32,7 +32,7 @@ const MODE_INFO = {
     badge: "① SLAAC 動的",
     bannerTitle: "SLAAC 動的セグメント",
     bannerDesc:
-      "VLANごとの RA プレフィックス (SLAAC_BR_BASE + VLAN) からIPv6を構成。商用 OCN 仕様 (Rule IPv4 /20, Rule IPv6 /38, EA-bits=18, Offset=6, PSID-bits=6) により 1,008 ポート (16ポート×63セット) のポート制限を行います。",
+      "VLANごとの RA プレフィックス (SLAAC_DYN_PREFIX_BASE + VLAN) からIPv6を構成。商用 OCN 仕様 (Rule IPv4 /20, Rule IPv6 /38, EA-bits=18, Offset=6, PSID-bits=6) により 1,008 ポート (16ポート×63セット) のポート制限を行います。",
     vlanRequired: true,
     macRequired: false,
     macHint: "任意 (WAN 側の EUI-64 参考表示用。MAP-E トンネル IPv6 は IPv4 + PSID から決まります)",
@@ -47,7 +47,7 @@ const MODE_INFO = {
     badge: "② PD 動的",
     bannerTitle: "DHCPv6-PD 動的セグメント",
     bannerDesc:
-      "Kea DHCPv6 から VLAN ごとの /56 プレフィックス (PD_POOL + VLAN, 第4ヘクステット上位に PSID 埋込) を委譲。商用 OCN 仕様 (Rule IPv4 /20, Rule IPv6 /38, EA-bits=18, Offset=6, PSID-bits=6) により 1,008 ポート (16ポート×63セット) の動的ポート多重化を行います。",
+      "Kea DHCPv6 から VLAN ごとの /56 プレフィックス (PD_DYN_PREFIX_BASE + VLAN, 第4ヘクステット上位に PSID 埋込) を委譲。商用 OCN 仕様 (Rule IPv4 /20, Rule IPv6 /38, EA-bits=18, Offset=6, PSID-bits=6) により 1,008 ポート (16ポート×63セット) の動的ポート多重化を行います。",
     vlanRequired: true,
     macRequired: false,
     macHint: "CE の MAC アドレス (任意)",
@@ -62,7 +62,7 @@ const MODE_INFO = {
     badge: "③ SLAAC 固定IP",
     bannerTitle: "SLAAC 固定IPセグメント",
     bannerDesc:
-      "SLAAC_FIX_BR_PREFIX + VLAN にて VLAN ごとに固定IPv4アドレスを1台専有。商用 OCN と同様に MAC / EUI-64 非依存。EA-bits=0, PSID=0, ポート全開放 (1-65535) です。",
+      "SLAAC_FIX_PREFIX_BASE + VLAN にて VLAN ごとに固定IPv4アドレスを1台専有。商用 OCN と同様に MAC / EUI-64 非依存。EA-bits=0, PSID=0, ポート全開放 (1-65535) です。",
     vlanRequired: true,
     macRequired: false,
     macHint: "任意 (固定IP割り当て・MAP-E トンネル IPv6 は VLAN ID と固定IPv4で決まります)",
@@ -77,7 +77,7 @@ const MODE_INFO = {
     badge: "④ PD 固定IP",
     bannerTitle: "DHCPv6-PD 固定IPセグメント",
     bannerDesc:
-      "PD_FIX_POOL + VLAN から /56 委譲を受け、VLAN ごとに固定IPv4アドレスを1台専有。EA-bits=0, PSID=0, ポート全開放です。",
+      "PD_FIX_PREFIX_BASE + VLAN から /56 委譲を受け、VLAN ごとに固定IPv4アドレスを1台専有。EA-bits=0, PSID=0, ポート全開放です。",
     vlanRequired: true,
     macRequired: false,
     macHint: "任意 (固定IP割り当ては VLAN ID で決まります)",
@@ -92,7 +92,7 @@ const MODE_INFO = {
     badge: "⑤ HGW 動的",
     bannerTitle: "HGW配下模擬 動的セグメント (RA /64 + DHCP-PD /60 併用)",
     bannerDesc:
-      "RA広報 (HGW_BR_BASE + VLAN) と DHCPv6-PD (/60 委譲) を提供。商用 OCN 仕様 (Rule IPv4 /20, Rule IPv6 /38, EA-bits=18, Offset=6, PSID-bits=6) により 1,008 ポート多重化を行います。",
+      "RA広報 (HGW_DYN_PREFIX_BASE + VLAN) と DHCPv6-PD (/60 委譲) を提供。商用 OCN 仕様 (Rule IPv4 /20, Rule IPv6 /38, EA-bits=18, Offset=6, PSID-bits=6) により 1,008 ポート多重化を行います。",
     vlanRequired: true,
     macRequired: false,
     macHint: "CE の MAC アドレス (任意)",
@@ -107,7 +107,7 @@ const MODE_INFO = {
     badge: "⑥ HGW 固定IP",
     bannerTitle: "HGW配下模擬 固定IPセグメント (RA /64 + DHCP-PD /60 併用)",
     bannerDesc:
-      "RA広報 (HGW_FIX_BR_BASE + VLAN) と DHCPv6-PD (/60 委譲) を提供し、VLAN ごとに固定IPv4アドレスを1台専有。商用 OCN と同様に MAC / EUI-64 非依存。EA-bits=0, PSID=0, ポート全開放です。",
+      "RA広報 (HGW_FIX_PREFIX_BASE + VLAN) と DHCPv6-PD (/60 委譲) を提供し、VLAN ごとに固定IPv4アドレスを1台専有。商用 OCN と同様に MAC / EUI-64 非依存。EA-bits=0, PSID=0, ポート全開放です。",
     vlanRequired: true,
     macRequired: false,
     macHint: "任意 (固定IP割り当ては VLAN ID で決まります)",
@@ -144,15 +144,15 @@ function applyConfToInputs() {
   document.getElementById("cfg_base_subnet").value = confVars.BASE_SUBNET || "2400:4150";
   document.getElementById("cfg_br_prefix").value = confVars.BR_PREFIX || "2400:4150:3620";
   document.getElementById("cfg_br_ipv4_addr").value = confVars.BR_IPV4_ADDR || "100.127.255.255";
-  document.getElementById("cfg_br_ipv4_pool").value = confVars.BR_IPV4_POOL || "10.218.0.0/16";
-  document.getElementById("cfg_slaac_br_base").value = confVars.SLAAC_BR_BASE || "1000";
-  document.getElementById("cfg_slaac_fix_br_prefix").value = confVars.SLAAC_FIX_BR_PREFIX || "3000";
-  document.getElementById("cfg_pd_pool").value = confVars.PD_POOL || "2000";
-  document.getElementById("cfg_pd_fix_pool").value = confVars.PD_FIX_POOL || "4000";
-  const hgwBaseEl = document.getElementById("cfg_hgw_br_base");
-  const hgwFixEl = document.getElementById("cfg_hgw_fix_br_base");
-  if (hgwBaseEl) hgwBaseEl.value = confVars.HGW_BR_BASE || "5000";
-  if (hgwFixEl) hgwFixEl.value = confVars.HGW_FIX_BR_BASE || "6000";
+  document.getElementById("cfg_mape_dyn_ipv4_pool").value = confVars.MAPE_DYN_IPV4_POOL || "10.218.0.0/16";
+  document.getElementById("cfg_slaac_dyn_prefix_base").value = confVars.SLAAC_DYN_PREFIX_BASE || "1000";
+  document.getElementById("cfg_slaac_fix_prefix_base").value = confVars.SLAAC_FIX_PREFIX_BASE || "3000";
+  document.getElementById("cfg_pd_dyn_prefix_base").value = confVars.PD_DYN_PREFIX_BASE || "2000";
+  document.getElementById("cfg_pd_fix_prefix_base").value = confVars.PD_FIX_PREFIX_BASE || "4000";
+  const hgwBaseEl = document.getElementById("cfg_hgw_dyn_prefix_base");
+  const hgwFixEl = document.getElementById("cfg_hgw_fix_prefix_base");
+  if (hgwBaseEl) hgwBaseEl.value = confVars.HGW_DYN_PREFIX_BASE || "5000";
+  if (hgwFixEl) hgwFixEl.value = confVars.HGW_FIX_PREFIX_BASE || "6000";
 }
 
 function onModeChange() {
@@ -196,7 +196,7 @@ function renderVlanChips() {
     pd_dyn: confVars.PD_DYN_VLANS || "5",
     slaac_fix: confVars.SLAAC_FIX_VLANS || "6",
     pd_fix: confVars.PD_FIX_VLANS || "7",
-    hgw_dyn: confVars.HGW_VLANS || "8",
+    hgw_dyn: confVars.HGW_DYN_VLANS || "8",
     hgw_fix: confVars.HGW_FIX_VLANS || "9",
   };
 
@@ -285,13 +285,13 @@ function calculate() {
   const brPrefixRaw = document.getElementById("cfg_br_prefix").value.trim();
   const brPrefix = brPrefixRaw.replace("${BASE_SUBNET}", baseSubnet);
   const brIpv4Addr = document.getElementById("cfg_br_ipv4_addr").value.trim();
-  const brIpv4PoolRaw = document.getElementById("cfg_br_ipv4_pool").value.trim();
-  const slaacBrBase = parseInt(document.getElementById("cfg_slaac_br_base").value.trim(), 10) || 1000;
-  const slaacFixBrPrefix = parseInt(document.getElementById("cfg_slaac_fix_br_prefix").value.trim(), 10) || 3000;
-  const pdPool = document.getElementById("cfg_pd_pool").value.trim() || "2000";
-  const pdFixPool = document.getElementById("cfg_pd_fix_pool").value.trim() || "4000";
-  const hgwBrBase = parseInt(document.getElementById("cfg_hgw_br_base")?.value?.trim() || confVars.HGW_BR_BASE || "5000", 10) || 5000;
-  const hgwFixBrBase = parseInt(document.getElementById("cfg_hgw_fix_br_base")?.value?.trim() || confVars.HGW_FIX_BR_BASE || "6000", 10) || 6000;
+  const brIpv4PoolRaw = document.getElementById("cfg_mape_dyn_ipv4_pool").value.trim();
+  const slaacBrBase = parseInt(document.getElementById("cfg_slaac_dyn_prefix_base").value.trim(), 10) || 1000;
+  const slaacFixBrPrefix = parseInt(document.getElementById("cfg_slaac_fix_prefix_base").value.trim(), 10) || 3000;
+  const pdPool = document.getElementById("cfg_pd_dyn_prefix_base").value.trim() || "2000";
+  const pdFixPool = document.getElementById("cfg_pd_fix_prefix_base").value.trim() || "4000";
+  const hgwBrBase = parseInt(document.getElementById("cfg_hgw_dyn_prefix_base")?.value?.trim() || confVars.HGW_DYN_PREFIX_BASE || "5000", 10) || 5000;
+  const hgwFixBrBase = parseInt(document.getElementById("cfg_hgw_fix_prefix_base")?.value?.trim() || confVars.HGW_FIX_PREFIX_BASE || "6000", 10) || 6000;
 
   const vlan = parseInt(document.getElementById("vlanInput").value.trim(), 10) || 4;
   const staticIp = document.getElementById("staticIpInput").value.trim();
