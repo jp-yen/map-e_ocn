@@ -316,6 +316,10 @@
         white-space: nowrap;
       }
 
+      .cs-name-disabled {
+        opacity: 0.45;
+      }
+
       .cs-dots-cell {
         text-align: right;
         white-space: nowrap;
@@ -349,6 +353,12 @@
       .dot-down {
         background-color: #ef4444;
         box-shadow: 0 0 6px rgba(239, 68, 68, 0.7);
+      }
+
+      .dot-disabled {
+        background-color: #6b7280;
+        box-shadow: none;
+        opacity: 0.75;
       }
 
       /* Controls Bar */

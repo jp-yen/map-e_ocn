@@ -463,6 +463,10 @@ services:
       - bind9_cache:/var/cache/bind:rw
       - syslog_socket:/run/syslog:rw
 
+EOF
+
+    if (@raw_mape_vlans) {
+        print <<"EOF";
   # 4. IPv6 Router Advertisement (radvd)
   radvd:
     image: map-e/radvd:latest
@@ -531,6 +535,9 @@ services:
       - syslog_socket:/run/syslog:rw
 
 EOF
+    } else {
+        print "  # 4-6. MAP-E VLAN 未設定 (PPPoE専用) のため radvd / kea-dhcp6 / mape-provisioning-server を省略\n\n";
+    }
 
     # 7. PPPoE services - 統合型単一サーバー (ユーザー名で動的 VRF 振分け)
     my @all_services       = get_all_services();

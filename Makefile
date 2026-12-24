@@ -291,7 +291,11 @@ check: check-root
 	fi
 	@echo "--- Checking radvd Syntax ---"
 	@if command -v radvd >/dev/null 2>&1; then \
-	    radvd -c -C $$(pwd)/radvd/radvd.conf; \
+	    if grep -q '^interface ' $$(pwd)/radvd/radvd.conf; then \
+	        radvd -c -C $$(pwd)/radvd/radvd.conf; \
+	    else \
+	        echo "radvd: no interfaces configured (PPPoE-only mode), skipping syntax check."; \
+	    fi; \
 	fi
 	@echo "--- Checking Kea DHCPv6 Config Syntax ---"
 	@KEA_BIN=$$(which kea-dhcp6 2>/dev/null || for p in /usr/sbin/kea-dhcp6 /usr/local/sbin/kea-dhcp6; do [ -x "$$p" ] && echo "$$p" && break; done); \
@@ -371,8 +375,11 @@ install: check-root check_config
 	if command -v docker >/dev/null 2>&1 && [ -f docker-compose.yml ]; then \
 	    echo "Pulling & building containers via docker compose (2 containers at a time)..."; \
 	    docker compose pull --ignore-buildable --policy missing; \
-	    printf '%s\n' axosyslog chrony radvd central-nat mape-provisioning-server pppoe-server web-dashboard | xargs -n 2 docker compose build; \
-	    docker compose up -d; \
+	    DEFINED_SVCS=$$(docker compose config --services); \
+	    for svc in axosyslog chrony radvd central-nat mape-provisioning-server pppoe-server web-dashboard; do \
+	        echo "$$DEFINED_SVCS" | grep -qx "$$svc" && echo "$$svc"; \
+	    done | xargs -r -n 2 docker compose build; \
+	    docker compose up -d --remove-orphans; \
 	    docker exec bind9 rndc reconfig >/dev/null 2>&1 || true; \
 	fi; \
 	echo "Successfully installed host network settings and deployed Docker containers."
@@ -387,7 +394,10 @@ web-dashboard: check-user
 	@if [ ! -f docker-compose.yml ]; then $(MAKE) generate; fi
 	@echo "Pulling & building container images (2コンテナずつビルドします。初回は数分かかります)..."
 	docker compose pull --ignore-buildable --policy missing
-	printf '%s\n' axosyslog chrony radvd central-nat mape-provisioning-server pppoe-server web-dashboard | xargs -n 2 docker compose build
+	DEFINED_SVCS=$$(docker compose config --services); \
+	for svc in axosyslog chrony radvd central-nat mape-provisioning-server pppoe-server web-dashboard; do \
+	    echo "$$DEFINED_SVCS" | grep -qx "$$svc" && echo "$$svc"; \
+	done | xargs -r -n 2 docker compose build
 	@echo "Starting Web Dashboard container..."
 	docker compose up -d web-dashboard
 	@echo "Web Dashboard is ready: http://localhost:1600/"
@@ -395,7 +405,7 @@ web-dashboard: check-user
 up:
 	@if [ -f docker-compose.yml ] && command -v docker >/dev/null 2>&1; then \
 	    echo "Starting containers via docker compose..."; \
-	    docker compose up -d; \
+	    docker compose up -d --remove-orphans; \
 	else \
 	    echo "docker-compose.yml not found. Run 'make generate' first."; \
 	fi

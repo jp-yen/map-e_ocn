@@ -145,6 +145,10 @@ function renderContainerStatuses(c) {
     const lvl = info.level || (info.state === 'running' ? 'ok' : 'down');
     const title = `${info.name || cellId}: ${info.status || info.state}`;
     el.innerHTML = `<span class="status-dot dot-${lvl}" title="${title.replace(/"/g, '&quot;')}"></span>`;
+    const nameEl = el.previousElementSibling;
+    if (nameEl) {
+      nameEl.classList.toggle('cs-name-disabled', lvl === 'disabled');
+    }
   }
 
   setDot('cs-dot-radvd', c.radvd);

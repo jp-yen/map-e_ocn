@@ -421,9 +421,15 @@ class ConfigManager:
                 run_cmd(["docker", "exec", "axosyslog", "syslog-ng-ctl", "reload"], timeout=10)
                 run_cmd(["docker", "exec", "bind9", "rndc", "reload"], timeout=10)
                 run_cmd(["docker", "exec", "chrony", "chronyc", "reload", "sources"], timeout=10)
-                ret_r, _, _ = run_cmd(base_compose + ["restart", "kea-dhcp6", "radvd", "mape-provisioning-server"], timeout=30)
-                if ret_r == 0:
-                    logs.append("✔ DHCPv6 (Kea) / RA (radvd) / Provisioning Server を再起動して設定を反映しました")
+                mape_restart_targets = [
+                    s for s in ("kea-dhcp6", "radvd", "mape-provisioning-server") if s in target_services
+                ]
+                if mape_restart_targets:
+                    ret_r, _, _ = run_cmd(base_compose + ["restart"] + mape_restart_targets, timeout=30)
+                    if ret_r == 0:
+                        logs.append("✔ DHCPv6 (Kea) / RA (radvd) / Provisioning Server を再起動して設定を反映しました")
+                else:
+                    logs.append("ℹ MAP-E VLAN 未設定（PPPoE専用）のため radvd / kea-dhcp6 / mape-provisioning-server は停止状態です")
                 new_port = str(staging.get("low_layer", {}).get("WEB_DASHBOARD_PORT", "")).strip()
                 if new_port.isdigit() and int(new_port) != PORT:
                     logs.append(f"ℹ Web ダッシュボードのポート変更 ({PORT} → {new_port}) を有効にするには、ホスト側で `docker compose up -d web-dashboard` を実行してください。")

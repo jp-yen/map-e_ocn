@@ -567,6 +567,8 @@ _CONTAINER_KEY_MAP = (
     ("provisioning_server", "mape-provisioning-server"),
 )
 
+_MAPE_ONLY_CONTAINER_KEYS = {"radvd", "kea_dhcp6", "provisioning_server"}
+
 
 def get_container_statuses():
     """Docker コンテナの稼働状況を取得し、主要サービス別のステータス辞書を返す。"""
@@ -597,7 +599,18 @@ def get_container_statuses():
                 return v
         return {"name": target_name, "state": "not_found", "status": "停止 / 未検出", "level": "down"}
 
-    result = {out_key: _resolve(container_name) for out_key, container_name in _CONTAINER_KEY_MAP}
+    mape_enabled = any(APP_CONFIG.ipoe_vlans.values())
+    result = {}
+    for out_key, container_name in _CONTAINER_KEY_MAP:
+        info = _resolve(container_name)
+        if out_key in _MAPE_ONLY_CONTAINER_KEYS and not mape_enabled and info["state"] != "running":
+            info = {
+                "name": container_name,
+                "state": "disabled",
+                "status": "停止中 (PPPoE専用のため無効)",
+                "level": "disabled",
+            }
+        result[out_key] = info
     result["pppoe"] = [_resolve("pppoe-server")]
     return result
 
