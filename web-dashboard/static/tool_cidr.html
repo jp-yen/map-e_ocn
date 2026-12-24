@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ja" style="background-color: var(--bg-main, #0b0f19); color: var(--text-main, #e2e8f0);">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CIDR / サブネットマスク計算ツール</title>
+  <link rel="stylesheet" href="/css/tool-cidr.css?v=20261224_cidr">
+</head>
+<body>
+
+  <!-- Header -->
+  <div class="header">
+    <div class="brand">
+      <div class="brand-icon">📐</div>
+      <div>
+        <div class="title">CIDR / サブネットマスク計算ツール</div>
+        <div class="subtitle">固定 IPv4 割り当て確認・ネットワーク境界チェック・既存設定との重複判定・サブネット分割</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="btn" onclick="loadExistingConfig(true)" title="現在の map-e-static-ip.conf / pppoe.conf を再読込">
+        <span>🔄</span> 既存設定を再読込
+      </button>
+      <button class="btn" onclick="window.close()">
+        <span>✕</span> 閉じる
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Grid -->
+  <div class="calc-container">
+
+    <!-- Left Column: Input, Existing Config Chips, Quick Reference -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title"><span>⌨️</span> 入力・プリセット</div>
+        <span class="badge badge-accent mono" id="prefixBadge">/29</span>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="cidrInput">
+          <span>IPv4 / CIDR または サブネットマスク</span>
+        </label>
+        <div class="input-row">
+          <input
+            type="text"
+            class="form-control mono"
+            id="cidrInput"
+            value="100.66.31.32/29"
+            placeholder="例: 100.66.31.32/29 または 100.66.31.32 255.255.255.248"
+            oninput="onCidrInput()"
+          >
+          <select class="form-control mono" id="prefixSelect" onchange="onPrefixSelectChange()" title="プレフィックス長を選択"></select>
+        </div>
+        <div class="input-hint">
+          対応形式: <code>100.66.31.32/29</code>・<code>100.66.31.35/29</code>・<code>100.66.31.32 255.255.255.248</code>・<code>100.66.31.32</code>
+        </div>
+      </div>
+
+      <!-- Prefix Quick Chips -->
+      <div class="form-group">
+        <div class="form-label"><span>よく使うマスク長</span></div>
+        <div class="quick-chips" id="prefixChips"></div>
+      </div>
+
+      <!-- Parse Error / Non-canonical Boundary Warning -->
+      <div id="inputStatusBox" style="display:none;"></div>
+
+      <!-- Existing Configured CIDRs Overlap Check -->
+      <div id="overlapStatusBox" class="status-banner ok">
+        <div class="status-banner-row">
+          <span>既存設定を読み込み中...</span>
+        </div>
+      </div>
+
+      <!-- Existing Configured Fixed IP Chips -->
+      <div class="form-group">
+        <div class="form-label">
+          <span>現在の設定済み固定 IP / プール</span>
+          <span class="badge badge-accent" id="existingCountBadge">0件</span>
+        </div>
+        <div class="quick-chips" id="existingChips">
+          <span class="input-hint">読み込み中...</span>
+        </div>
+      </div>
+
+      <!-- Quick Reference Table -->
+      <div class="form-group">
+        <div class="form-label">
+          <span>CIDR 早見表（行クリックでマスク長を適用）</span>
+        </div>
+        <div class="table-wrap" style="max-height: 270px;">
+          <table class="data-table mono">
+            <thead>
+              <tr>
+                <th>Prefix</th>
+                <th>サブネットマスク</th>
+                <th>総数</th>
+                <th>利用可能</th>
+              </tr>
+            </thead>
+            <tbody id="quickRefBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Results, Adjacent Blocks, Binary, Subnet Split -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title"><span>📊</span> 計算結果</div>
+        <button class="btn btn-sm mono" id="copyCanonicalBtn" onclick="copyValue(lastCanonicalCidr, '正規 CIDR')">
+          📋 正規 CIDR をコピー
+        </button>
+      </div>
+
+      <!-- Key Result Cards -->
+      <div class="result-grid">
+        <div class="result-card">
+          <div class="result-card-top">
+            <span class="result-label">正規 CIDR (ネットワーク境界)</span>
+            <button class="btn-copy" onclick="copyField('resCanonical', '正規 CIDR')">コピー</button>
+          </div>
+          <div class="result-value highlight mono" id="resCanonical">-</div>
+        </div>
+
+        <div class="result-card">
+          <div class="result-card-top">
+            <span class="result-label">総アドレス数 / 利用可能ホスト数</span>
+          </div>
+          <div class="result-value mono" id="resCounts">-</div>
+        </div>
+
+        <div class="result-card">
+          <div class="result-card-top">
+            <span class="result-label">ネットワークアドレス</span>
+            <button class="btn-copy" onclick="copyField('resNetwork', 'ネットワークアドレス')">コピー</button>
+          </div>
+          <div class="result-value mono" id="resNetwork">-</div>
+        </div>
+
+        <div class="result-card">
+          <div class="result-card-top">
+            <span class="result-label">ブロードキャストアドレス</span>
+            <button class="btn-copy" onclick="copyField('resBroadcast', 'ブロードキャストアドレス')">コピー</button>
+          </div>
+          <div class="result-value mono" id="resBroadcast">-</div>
+        </div>
+
+        <div class="result-card">
+          <div class="result-card-top">
+            <span class="result-label">サブネットマスク</span>
+            <button class="btn-copy" onclick="copyField('resMask', 'サブネットマスク')">コピー</button>
+          </div>
+          <div class="result-value mono" id="resMask">-</div>
+        </div>
+
+        <div class="result-card">
+          <div class="result-card-top">
+            <span class="result-label">ワイルドカードマスク</span>
+            <button class="btn-copy" onclick="copyField('resWildcard', 'ワイルドカードマスク')">コピー</button>
+          </div>
+          <div class="result-value mono" id="resWildcard">-</div>
+        </div>
+
+        <div class="result-card full">
+          <div class="result-card-top">
+            <span class="result-label">利用可能ホスト範囲</span>
+            <button class="btn-copy" onclick="copyField('resUsableRange', '利用可能ホスト範囲')">コピー</button>
+          </div>
+          <div class="result-value mono" id="resUsableRange">-</div>
+        </div>
+
+        <div class="result-card full">
+          <div class="result-card-top">
+            <span class="result-label">固定 IP 設定ヒント (MAP-E / PPPoE ルーター向け)</span>
+          </div>
+          <div class="result-value hint mono" id="resRouterHint">-</div>
+        </div>
+      </div>
+
+      <!-- Adjacent Blocks -->
+      <div class="form-group">
+        <div class="section-subtitle"><span>↔️</span> 隣接ブロック切替</div>
+        <div class="adj-bar">
+          <button type="button" class="adj-btn" id="adjPrevBtn" onclick="jumpToAdjacent('prev')">
+            <span class="adj-label">◀ 前のブロック</span>
+            <span class="adj-cidr mono" id="adjPrevText">-</span>
+          </button>
+          <div class="adj-btn current">
+            <span class="adj-label">現在のブロック</span>
+            <span class="adj-cidr mono" id="adjCurText">-</span>
+          </div>
+          <button type="button" class="adj-btn" id="adjNextBtn" onclick="jumpToAdjacent('next')">
+            <span class="adj-label">次のブロック ▶</span>
+            <span class="adj-cidr mono" id="adjNextText">-</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Binary Representation -->
+      <div class="form-group">
+        <div class="section-subtitle">
+          <span>🔢</span> 2進数表記
+          <span class="input-hint" style="font-weight:400;">(<span class="bit-net">ネットワーク部</span> / <span class="bit-host">ホスト部</span>)</span>
+        </div>
+        <div class="binary-box mono">
+          <div class="binary-row">
+            <span class="binary-label">入力 IP</span>
+            <span id="binIp">-</span>
+          </div>
+          <div class="binary-row">
+            <span class="binary-label">サブネットマスク</span>
+            <span id="binMask">-</span>
+          </div>
+          <div class="binary-row">
+            <span class="binary-label">ネットワーク</span>
+            <span id="binNetwork">-</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subnet Split -->
+      <div class="form-group">
+        <div class="section-subhead">
+          <div class="section-subtitle"><span>✂️</span> サブネット分割一覧</div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <label for="splitPrefixSelect" class="input-hint" style="font-weight:600;">分割後マスク:</label>
+            <select id="splitPrefixSelect" class="form-control mono" style="width:92px; padding:4px 8px; font-size:12px;" onchange="renderSplitTable()"></select>
+          </div>
+        </div>
+        <div id="splitSummary" class="input-hint"></div>
+        <div class="table-wrap" style="max-height: 220px;">
+          <table class="data-table mono">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>CIDR</th>
+                <th>利用可能範囲</th>
+                <th>重複状態</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="splitTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast">
+    <span>✅</span> <span id="toastMsg">クリップボードにコピーしました</span>
+  </div>
+
+  <script src="/js/cidr-calc-core.js?v=20261224_cidr"></script>
+  <script src="/js/tool-cidr.js?v=20261224_cidr2"></script>
+  <script src="/js/bearded-themes.js?v=20261004_banana"></script>
+  <script src="/js/theme-manager.js?v=20261004_banana"></script>
+</body>
+</html>

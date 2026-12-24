@@ -69,6 +69,7 @@ class DashboardHandler(HttpResponseMixin, ToolsApiMixin, ConfigApiMixin, BaseHTT
         "/tools/interfaces": "tool_interfaces.html",
         "/tools/logs": "tool_logs.html",
         "/tools/mape-calc": "tool_mape_calc.html",
+        "/tools/cidr": "tool_cidr.html",
     }
 
     _MIME_TYPES = {

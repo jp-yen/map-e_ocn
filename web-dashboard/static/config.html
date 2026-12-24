@@ -240,6 +240,9 @@
             style="display:flex; justify-content:space-between; align-items:center; margin-top:14px; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
             <div style="font-weight:600; color:var(--text-strong); font-size:13.5px;">2. PPPoE クライアント登録</div>
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn-add-row"
+                onclick="window.open('/tools/cidr', 'CidrCalc', 'width=1060,height=780,resizable=yes,scrollbars=yes')"
+                title="CIDR / サブネットマスク計算ツールを開く">📐 CIDR 計算</button>
               <button type="button" class="btn-primary" id="btn_pppoe_csv_toggle" onclick="togglePPPoEUserEditMode()"
                 style="padding:4px 10px; font-size:12px; background:linear-gradient(135deg, #0284c7, #0369a1); border:none; border-radius:4px; color:#fff; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:4px;">
                 <span id="btn_pppoe_csv_toggle_text">📝 CSV編集モード</span>
@@ -334,6 +337,9 @@
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
             <div style="font-weight:600; color:var(--text-strong); font-size:13.5px;">IPoE クライアント登録</div>
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn-add-row"
+                onclick="window.open('/tools/cidr', 'CidrCalc', 'width=1060,height=780,resizable=yes,scrollbars=yes')"
+                title="CIDR / サブネットマスク計算ツールを開く">📐 CIDR 計算</button>
               <button type="button" class="btn-primary" id="btn_ipoe_csv_toggle" onclick="toggleIPoEStaticEditMode()"
                 style="padding:4px 10px; font-size:12px; background:linear-gradient(135deg, #0284c7, #0369a1); border:none; border-radius:4px; color:#fff; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:4px;">
                 <span id="btn_ipoe_csv_toggle_text">📝 CSV編集モード</span>
